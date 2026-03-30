@@ -14,8 +14,11 @@ import pvnrt.gas.WorldGasProvider;
 public class MixinWorldProviderSurface implements WorldGasProvider {
 
     @Unique
-    private final FixedGasList gasses = new FixedGasList(new GasList().add(PVNRT.NITROGEN, 7f)
-        .add(PVNRT.OXYGEN, 3f));
+    private final FixedGasList gasses = new FixedGasList(new GasList()
+        .addAt(PVNRT.NITROGEN, 34.78f, 293)
+        .addAt(PVNRT.OXYGEN, 8.92f, 293)
+        .addAt(PVNRT.ARGON, 0.093f, 293)
+        .addAt(PVNRT.CARBON_DIOXIDE, 0.04f * 0.01f, 293));
 
     @Override
     public FixedGasList getAtmosphericGasses() {

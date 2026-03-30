@@ -31,14 +31,7 @@ public class GasDataManager implements DataManager, SubChunkDataManager {
 
     @Override
     public void readSubChunkFromNBT(Chunk chunk, ExtendedBlockStorage subChunk, NBTTagCompound nbt) {
-        EBSGasTracker tracker = ((EBSExt) subChunk).pvnrt$getGasTracker();
-
-        if (tracker == null) {
-            tracker = new EBSGasTracker(chunk.worldObj, chunk.xPosition, subChunk.getYLocation() >> 4, chunk.zPosition);
-            ((EBSExt) subChunk).pvnrt$setGasTracker(tracker);
-        }
-
-        tracker.setData(nbt);
+        ((EBSExt) subChunk).pvnrt$setTrackerData((NBTTagCompound) nbt.copy());
     }
 
     @Override

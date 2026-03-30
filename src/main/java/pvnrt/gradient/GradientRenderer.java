@@ -98,17 +98,17 @@ public class GradientRenderer {
                 double z2 = dz / mag;
 
                 for (int i = 0; i <= Math.min(count, 4); i++) {
-                    double x3 = x + rng.nextFloat() - 0.5;
-                    double y3 = y + rng.nextFloat() - 0.5;
-                    double z3 = z + rng.nextFloat() - 0.5;
+                    double x3 = x + rng.nextFloat() * 0.8 - 0.4;
+                    double y3 = y + rng.nextFloat() * 0.8 - 0.4;
+                    double z3 = z + rng.nextFloat() * 0.8 - 0.4;
 
                     particles.insert(new GradientParticle(
                         x3,
                         y3,
                         z3,
-                        x + x2 + (rng.nextFloat() * 0.2 - 0.1),
-                        y + y2 + (rng.nextFloat() * 0.2 - 0.1),
-                        z + z2 + (rng.nextFloat() * 0.2 - 0.1),
+                        x + x2 + (rng.nextFloat() * 0.1 - 0.05),
+                        y + y2 + (rng.nextFloat() * 0.1 - 0.05),
+                        z + z2 + (rng.nextFloat() * 0.1 - 0.05),
                         now + rng.nextLong() % 500_000_000));
                 }
 

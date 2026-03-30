@@ -14,6 +14,8 @@ public interface MutableGasList extends IGasList {
 
     MutableGasList ejectAll(MutableGasList other);
 
+    MutableGasList ejectRatio(MutableGasList other, float ratio);
+
     MutableGasList remove(IGas gas, float amount);
 
     float mix(MutableGasList other, float ourVolume, float theirVolume);

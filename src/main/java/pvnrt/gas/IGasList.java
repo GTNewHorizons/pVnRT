@@ -6,6 +6,12 @@ public interface IGasList extends Iterable<GasStack> {
 
     float get(IGas gas);
 
+    /// Gets the pressure if this amount of gas was in a given volume, in pascals
+    float getPressure(float volume);
+
+    /// Gets the pressure if this amount of gas was in a given volume, in pascals
+    float getTemperature();
+
     float getEnergy();
 
     float totalAmount();

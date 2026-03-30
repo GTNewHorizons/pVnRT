@@ -1,5 +1,4 @@
 
 plugins {
     id("com.gtnewhorizons.gtnhconvention")
-    id("me.champeau.jmh") version "0.7.3"
 }

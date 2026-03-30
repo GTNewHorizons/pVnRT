@@ -6,7 +6,7 @@ import org.jetbrains.annotations.NotNull;
 
 /// A mutable [IGasList] that ignores any changes to it. This is useful for gas reservoirs that should interact with
 /// other reservoirs, but never change (like the atmosphere).
-public class FixedGasList implements MutableGasList{
+public class FixedGasList implements MutableGasList {
 
     public final GasList base;
 
@@ -32,6 +32,27 @@ public class FixedGasList implements MutableGasList{
     }
 
     @Override
+    public MutableGasList ejectRatio(MutableGasList other, float ratio) {
+        final var gasses = base.gasses;
+
+        float nTotal = 0f;
+        final int len = gasses.size();
+        for (int i = 0; i < len; i++) nTotal += gasses.get(i).amount;
+
+        float ePerMol = nTotal > 0f ? base.energy / nTotal : 0f;
+
+        for (int i = 0; i < len; i++) {
+            var stack = gasses.get(i);
+
+            float xfer = stack.amount * ratio;
+
+            other.add(stack.gas, xfer, ePerMol * xfer);
+        }
+
+        return this;
+    }
+
+    @Override
     public MutableGasList remove(IGas gas, float amount) {
         return this;
     }
@@ -49,6 +70,16 @@ public class FixedGasList implements MutableGasList{
     @Override
     public float get(IGas gas) {
         return base.get(gas);
+    }
+
+    @Override
+    public float getPressure(float volume) {
+        return base.getPressure(volume);
+    }
+
+    @Override
+    public float getTemperature() {
+        return base.getTemperature();
     }
 
     @Override

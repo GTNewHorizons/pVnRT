@@ -8,8 +8,10 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.MathHelper;
 import net.minecraft.world.World;
 
+import com.gtnewhorizon.gtnhlib.util.numberformatting.NumberFormatUtil;
 import pvnrt.core.world.GasManager;
 import pvnrt.core.world.WorldExt;
+import pvnrt.gas.IGasList;
 
 public class ItemAtmoScanner extends Item {
 
@@ -24,28 +26,32 @@ public class ItemAtmoScanner extends Item {
         if (!worldIn.isRemote) {
             GasManager manager = ((WorldExt) worldIn).pvnrt$getGasManager();
 
-            if (manager != null) {
-                if (player.isSneaking()) {
-                    player.addChatComponentMessage(new ChatComponentText(manager.populate(MathHelper.floor_double(player.posX),
-                        MathHelper.floor_double(player.posY),
-                        MathHelper.floor_double(player.posZ))));
-                } else {
-                    player.addChatComponentMessage(new ChatComponentText(manager.getVoxelStatus(
-                            MathHelper.floor_double(player.posX),
-                            MathHelper.floor_double(player.posY),
-                            MathHelper.floor_double(player.posZ))
-                        .toString()));
-                    player.addChatComponentMessage(new ChatComponentText(manager.getGas(
-                            MathHelper.floor_double(player.posX),
-                            MathHelper.floor_double(player.posY),
-                            MathHelper.floor_double(player.posZ))
-                        .toString()));
-                }
+            int x = MathHelper.floor_double(player.posX);
+            int y = MathHelper.floor_double(player.posY);
+            int z = MathHelper.floor_double(player.posZ);
+            if (player.isSneaking()) {
+                sendChat(player, manager.populate(x, y, z));
             } else {
-                player.addChatComponentMessage(new ChatComponentText("missing"));
+                sendChat(
+                    player,
+                    manager.getVoxelStatus(x, y, z)
+                        .toString());
+                IGasList gas = manager.getVoxelGas(x, y, z);
+                sendChat(player, gas.toString());
+                sendChat(
+                    player,
+                    "Pressure: " + NumberFormatUtil.formatNumber(gas.getPressure(manager.getVoxelVolume(x, y, z))
+                        / 1000f) + " kPa");
+                sendChat(
+                    player,
+                    "Temperature: " + NumberFormatUtil.formatNumber(gas.getTemperature() - 273) + " C");
             }
         }
 
         return itemStackIn;
+    }
+
+    private static void sendChat(EntityPlayer player, String message) {
+        player.addChatComponentMessage(new ChatComponentText(message));
     }
 }

@@ -33,7 +33,6 @@ public class MixinEntityPlayerMP {
     private final List<EBSGasTracker> watchedTrackers = new ArrayList<>();
 
     @Inject(method = "onUpdateEntity", at = @At("HEAD"))
-    @Unique
     public void updatePlayerHook(CallbackInfo ci) {
         EntityPlayerMP self = (EntityPlayerMP) (Object) this;
 

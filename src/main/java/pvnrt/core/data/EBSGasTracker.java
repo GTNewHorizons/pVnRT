@@ -15,9 +15,13 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.fluids.IFluidBlock;
 
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 
+import com.gtnewhorizon.gtnhlib.util.CoordinatePacker;
 import gnu.trove.procedure.TIntObjectProcedure;
+import pvnrt.block.GasAwareBlock;
+import pvnrt.core.world.EBSExt;
 import pvnrt.core.world.GasManager;
 import pvnrt.gas.GasList;
 import pvnrt.gas.IGasList;
@@ -81,10 +85,38 @@ public class EBSGasTracker implements Cloneable {
             populate();
         }
 
-        GradientBuffer gradients = null;
+        GradientBuffer gradients;
 
         if (!watchingPlayers.isEmpty()) {
             gradients = new GradientBuffer();
+        } else {
+            gradients = null;
+        }
+
+        Chunk chunk = world.getChunkFromChunkCoords(ebsX, ebsZ);
+
+        var updates = ((EBSExt) chunk.getBlockStorageArray()[ebsY]).pvnrt$getPendingNeighborUpdates();
+
+        if (!updates.isEmpty()) {
+            final int Y = this.ebsY * 16;
+
+            HeightMap heightMap = (x, z) -> chunk.getPrecipitationHeight(x, z) - Y;
+
+            updates.forEach(coord -> {
+                populate(
+                    heightMap,
+                    CoordinatePacker.unpackX(coord),
+                    CoordinatePacker.unpackY(coord),
+                    CoordinatePacker.unpackZ(coord),
+                    true,
+                    gradients,
+                    null);
+
+                return true;
+            });
+
+            updates.clear();
+
         }
 
         for (Vector3ic pos : activeVoxels) {
@@ -92,7 +124,7 @@ public class EBSGasTracker implements Cloneable {
             int y = pos.y();
             int z = pos.z();
 
-            try (VoxelView primary = this.voxels.get(index(x, y, z))) {
+            try (VoxelView primary = this.getVoxel(x, y, z)) {
                 float gx = 0, gy = 0, gz = 0;
 
                 MutableGasList primaryGas = getGasInfo(primary);
@@ -101,7 +133,7 @@ public class EBSGasTracker implements Cloneable {
 
                 int mask = primary.getOcclusionMask();
 
-                dirs: for (ForgeDirection dir : ForgeDirection.VALID_DIRECTIONS) {
+                for (ForgeDirection dir : ForgeDirection.VALID_DIRECTIONS) {
                     if ((mask & dir.flag) != 0) continue;
 
                     // We don't want to check half of the adjacent voxels because they'll likely call .mix on the
@@ -117,14 +149,27 @@ public class EBSGasTracker implements Cloneable {
                     int y2 = y + dir.offsetY;
                     int z2 = z + dir.offsetZ;
 
-                    if (x2 >= 0 && x2 < 16 && y2 >= 0 && y2 < 16 && z2 >= 0 && z2 < 16) {
-                        try (VoxelView secondary = this.voxels.get(index(x2, y2, z2))) {
-                            VoxelStatus status = secondary.getStatus();
-                            if (status == VoxelStatus.OCCLUDED) continue dirs;
-                            if (skippable && status != VoxelStatus.WORLD_ATMOSPHERE) continue dirs;
-                            if ((secondary.getOcclusionMask() & dir.getOpposite().flag) != 0) continue dirs;
+                    EBSGasTracker tracker;
 
-                            MutableGasList secondaryGas = getGasInfo(secondary);
+                    if (x2 >= 0 && x2 < 16 && y2 >= 0 && y2 < 16 && z2 >= 0 && z2 < 16) {
+                        tracker = this;
+                    } else {
+                        int eX = this.ebsX + (x2 >> 4);
+                        int eY = this.ebsY + (y2 >> 4);
+                        int eZ = this.ebsZ + (z2 >> 4);
+
+                        tracker = GasManager.getGasManager(world)
+                            .getTracker(eX, eY, eZ);
+                    }
+
+                    if (tracker != null) {
+                        try (VoxelView secondary = tracker.getVoxel(x2 & 0xF, y2 & 0xF, z2 & 0xF)) {
+                            VoxelStatus status = secondary.getStatus();
+                            if (status == VoxelStatus.OCCLUDED) continue;
+                            if (skippable && status != VoxelStatus.WORLD_ATMOSPHERE) continue;
+                            if ((secondary.getOcclusionMask() & dir.getOpposite().flag) != 0) continue;
+
+                            MutableGasList secondaryGas = tracker.getGasInfo(secondary);
 
                             if (secondaryGas != null) {
                                 float mag = primaryGas.mix(secondaryGas, primary.getVolume(), secondary.getVolume());
@@ -134,36 +179,13 @@ public class EBSGasTracker implements Cloneable {
                                 gz += mag * dir.offsetZ;
                             }
                         }
-                    } else {
-                        int eX = this.ebsX + (x2 >> 4);
-                        int eY = this.ebsY + (y2 >> 4);
-                        int eZ = this.ebsZ + (z2 >> 4);
-
-                        EBSGasTracker adjTracker = GasManager.getGasManager(world).getTracker(eX, eY, eZ);
-
-                        if (adjTracker != null) {
-                            try (VoxelView secondary = adjTracker.voxels.get(index(x2 & 0xF, y2 & 0xF, z2 & 0xF))) {
-                                VoxelStatus status = secondary.getStatus();
-                                if (status == VoxelStatus.OCCLUDED) continue dirs;
-                                if (skippable && status != VoxelStatus.WORLD_ATMOSPHERE) continue dirs;
-                                if ((secondary.getOcclusionMask() & dir.getOpposite().flag) != 0) continue dirs;
-
-                                MutableGasList secondaryGas = adjTracker.getGasInfo(secondary);
-
-                                if (secondaryGas != null) {
-                                    float mag = primaryGas.mix(secondaryGas, primary.getVolume(), secondary.getVolume());
-
-                                    gx += mag * dir.offsetX;
-                                    gy += mag * dir.offsetY;
-                                    gz += mag * dir.offsetZ;
-                                }
-                            }
-                        }
                     }
                 }
 
                 if (gradients != null) {
-                    if (Math.abs(gx) > 1 || Math.abs(gy) > 1 || Math.abs(gz) > 1) {
+                    double gmag2 = gx * gx + gy * gy + gz * gz;
+
+                    if (gmag2 > 0.1) {
                         gradients.addGradient(x, y, z, gx, gy, gz);
                     }
                 }
@@ -201,13 +223,13 @@ public class EBSGasTracker implements Cloneable {
     }
 
     public String getStatus(int x, int y, int z) {
-        try (VoxelView voxel = this.voxels.get(index(x, y, z))) {
+        try (VoxelView voxel = this.getVoxel(x, y, z)) {
             return voxel.toString();
         }
     }
 
-    public IGasList getContents(int x, int y, int z) {
-        try (VoxelView voxel = this.voxels.get(index(x, y, z))) {
+    public MutableGasList getContents(int x, int y, int z) {
+        try (VoxelView voxel = this.getVoxel(x, y, z)) {
             VoxelStatus status = voxel.getStatus();
 
             if (status == VoxelStatus.OCCLUDED) return IGasList.EMPTY;
@@ -218,8 +240,19 @@ public class EBSGasTracker implements Cloneable {
         }
     }
 
+    public float getVolume(int x, int y, int z) {
+        try (VoxelView voxel = this.getVoxel(x, y, z)) {
+            VoxelStatus status = voxel.getStatus();
+
+            if (status == VoxelStatus.OCCLUDED) return 0;
+            if (status == VoxelStatus.WORLD_ATMOSPHERE) return 1;
+
+            return voxel.getVolume();
+        }
+    }
+
     public void addGas(int x, int y, int z, GasList gas) {
-        try (VoxelView voxel = this.voxels.get(index(x, y, z))) {
+        try (VoxelView voxel = this.getVoxel(x, y, z)) {
             MutableGasList voxelGas = getGasInfo(voxel);
 
             if (voxelGas == null) return;
@@ -232,31 +265,41 @@ public class EBSGasTracker implements Cloneable {
     public void populate(HeightMap heightMap) {
         this.activeVoxels.clear();
 
+        ByteArray3D cache = new ByteArray3D(28, 28, 28);
+
+        final int eX = ebsX * 16;
+        final int eY = ebsY * 16;
+        final int eZ = ebsZ * 16;
+
+        for (int y = -4; y < 24; y++) {
+            for (int z = -4; z < 24; z++) {
+                for (int x = -4; x < 24; x++) {
+                    cache.set(x + 4, y + 4, z + 4, (byte) getOcclusionMask(world, eX + x, eY + y, eZ + z));
+                }
+            }
+        }
+
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
-                    populate(heightMap, x, y, z, false);
+                    populate(heightMap, x, y, z, false, null, cache);
                 }
             }
         }
     }
 
-    public void populate(HeightMap heightMap, int x, int y, int z, boolean incremental) {
+    public void populate(HeightMap heightMap, int x, int y, int z, boolean incremental, @Nullable GradientBuffer gradients, @Nullable ByteArray3D occlusionCache) {
         if (incremental) {
             activeVoxels.clear(x, y, z);
         }
 
         GasInfo existingGas = null;
 
-        try (VoxelView voxel = this.voxels.get(index(x, y, z))) {
+        try (VoxelView voxel = this.getVoxel(x, y, z)) {
             if (voxel.hasGasPointer()) {
                 existingGas = this.gasses.voxelGasses.remove(voxel.getGasPointer());
                 voxel.clearGasPointer();
             }
-
-            voxel.setStatus(VoxelStatus.OCCLUDED);
-            voxel.setOcclusionMask(FULLY_OCCLUDED);
-            voxel.setVolume(0);
         }
 
         final int eX = ebsX * 16;
@@ -264,40 +307,27 @@ public class EBSGasTracker implements Cloneable {
         final int eZ = ebsZ * 16;
 
         // Calculate side presence mask
-        int solidity = getSolidity(world, eX + x, eY + y, eZ + z);
+        int occlusion = occlusionCache != null ?
+            occlusionCache.get(x + 4, y + 4, z + 4) :
+            getOcclusionMask(world, eX + x, eY + y, eZ + z);
 
         // All sides solid, no point in checking further since voxels are fully occluded by default
-        if (solidity == FULLY_OCCLUDED) {
+        if (occlusion == FULLY_OCCLUDED) {
             if (existingGas != null) {
-                pushGasOut(x, y, z, existingGas);
+                pushGasOut(x, y, z, existingGas, gradients);
             }
 
             return;
         }
 
-        boolean adjacentToInteresting = false;
-
-        for (int dy = -RANGE; dy <= RANGE; dy++) {
-            for (int dx = -RANGE; dx <= RANGE; dx++) {
-                if (Math.abs(dx) + Math.abs(dy) > RANGE) continue;
-
-                for (int dz = -RANGE; dz <= RANGE; dz++) {
-                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > RANGE) continue;
-
-                    int x2 = dx + eX + x;
-                    int y2 = dy + eY + y;
-                    int z2 = dz + eZ + z;
-
-                    if (getSolidity(world, x2, y2, z2) != 0) {
-                        adjacentToInteresting = true;
-                        break;
-                    }
-                }
-            }
+        try (VoxelView voxel = this.getVoxel(x, y, z)) {
+            voxel.setStatus(VoxelStatus.OCCLUDED);
+            voxel.setOcclusionMask(FULLY_OCCLUDED);
+            voxel.setVolume(0);
         }
 
-        if (!adjacentToInteresting && heightMap.getHeight(x, z) < y) {
-            try (VoxelView voxel = this.voxels.get(index(x, y, z))) {
+        if (heightMap.getHeight(x, z) < y - RANGE && !isAdjacentToInteresting(x, y, z, occlusionCache)) {
+            try (VoxelView voxel = this.getVoxel(x, y, z)) {
                 voxel.setOcclusionMask(0);
                 voxel.setVolume(getVolume(world, eX + x, eY + y, eZ + z));
                 voxel.setStatus(VoxelStatus.WORLD_ATMOSPHERE);
@@ -307,9 +337,9 @@ public class EBSGasTracker implements Cloneable {
                 }
             }
         } else {
-            try (VoxelView voxel = this.voxels.get(index(x, y, z))) {
+            try (VoxelView voxel = this.getVoxel(x, y, z)) {
                 voxel.setStatus(VoxelStatus.ACTIVE);
-                voxel.setOcclusionMask(solidity);
+                voxel.setOcclusionMask(occlusion);
                 voxel.setVolume(getVolume(world, eX + x, eY + y, eZ + z));
 
                 if (existingGas == null) {
@@ -322,8 +352,128 @@ public class EBSGasTracker implements Cloneable {
         }
     }
 
-    private void pushGasOut(int x, int y, int z, GasInfo gas) {
-        // TODO
+    private boolean isAdjacentToInteresting(int x, int y, int z, @Nullable ByteArray3D solidityCache) {
+        final int eX = ebsX * 16;
+        final int eY = ebsY * 16;
+        final int eZ = ebsZ * 16;
+
+        for (int dy = -RANGE; dy <= RANGE; dy++) {
+            for (int dx = -RANGE; dx <= RANGE; dx++) {
+                if (Math.abs(dx) + Math.abs(dy) > RANGE) continue;
+
+                for (int dz = -RANGE; dz <= RANGE; dz++) {
+                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > RANGE) continue;
+
+                    if (solidityCache != null) {
+                        int x2 = dx + x;
+                        int y2 = dy + y;
+                        int z2 = dz + z;
+
+                        if (solidityCache.get(x2 + 4, y2 + 4, z2 + 4) != 0) {
+                            return true;
+                        }
+                    } else {
+                        int x2 = dx + eX + x;
+                        int y2 = dy + eY + y;
+                        int z2 = dz + eZ + z;
+
+                        if (getOcclusionMask(world, x2, y2, z2) != 0) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private void pushGasOut(int x, int y, int z, GasInfo gas, @Nullable GradientBuffer gradients) {
+        try (VoxelView primary = this.getVoxel(x, y, z)) {
+            int mask = primary.getOcclusionMask();
+
+            int presence = 0;
+
+            for (ForgeDirection dir : ForgeDirection.VALID_DIRECTIONS) {
+                if ((mask & dir.flag) != 0) continue;
+
+                int x2 = x + dir.offsetX;
+                int y2 = y + dir.offsetY;
+                int z2 = z + dir.offsetZ;
+
+                EBSGasTracker tracker = getRelativeTracker(x2, y2, z2);
+
+                if (tracker == null) continue;
+
+                try (VoxelView secondary = tracker.getVoxel(x2 & 0xF, y2 & 0xF, z2 & 0xF)) {
+                    if (secondary.getStatus() == VoxelStatus.OCCLUDED) continue;
+                    if ((secondary.getOcclusionMask() & dir.getOpposite().flag) != 0) continue;
+
+                    if (tracker.getGasInfo(secondary) == null) continue;
+
+                    presence |= dir.flag;
+                }
+            }
+
+            if (presence == 0) return;
+
+            float totalAmountFraction = gas.totalAmount() / Integer.bitCount(presence);
+
+            for (ForgeDirection dir : ForgeDirection.VALID_DIRECTIONS) {
+                if ((presence & dir.flag) == 0) continue;
+
+                int x2 = x + dir.offsetX;
+                int y2 = y + dir.offsetY;
+                int z2 = z + dir.offsetZ;
+
+                EBSGasTracker tracker = getRelativeTracker(x2, y2, z2);
+
+                if (tracker == null) continue;
+
+                try (VoxelView secondary = tracker.getVoxel(x2 & 0xF, y2 & 0xF, z2 & 0xF)) {
+                    int remaining = Integer.bitCount(presence);
+
+                    MutableGasList secondaryGas = tracker.getGasInfo(secondary);
+
+                    if (remaining == 0) break;
+
+                    if (remaining == 1) {
+                        gas.ejectAll(secondaryGas);
+                    } else {
+                        gas.ejectRatio(secondaryGas, 1f / remaining);
+                    }
+
+                    presence &= ~dir.flag;
+
+                    if (gradients != null) {
+                        gradients.addGradient(
+                            x + dir.offsetX,
+                            y + dir.offsetY,
+                            z + dir.offsetZ,
+                            dir.offsetX * totalAmountFraction,
+                            dir.offsetY * totalAmountFraction,
+                            dir.offsetZ * totalAmountFraction);
+                    }
+                }
+            }
+        }
+    }
+
+    public final VoxelView getVoxel(int x, int y, int z) {
+        return voxels.get(index(x, y, z));
+    }
+
+    private @Nullable EBSGasTracker getRelativeTracker(int relX, int relY, int relZ) {
+        if (relX >= 0 && relX < 16 && relY >= 0 && relY < 16 && relZ >= 0 && relZ < 16) {
+            return this;
+        } else {
+            int eX = this.ebsX + (relX >> 4);
+            int eY = this.ebsY + (relY >> 4);
+            int eZ = this.ebsZ + (relZ >> 4);
+
+            return GasManager.getGasManager(world)
+                .getTracker(eX, eY, eZ);
+        }
     }
 
     public void load(NBTTagCompound data) {
@@ -334,8 +484,12 @@ public class EBSGasTracker implements Cloneable {
         return world.provider instanceof WorldGasProvider provider ? provider.getAtmosphericGasses() : IGasList.EMPTY;
     }
 
-    private int getSolidity(World world, int bx, int by, int bz) {
+    private int getOcclusionMask(World world, int bx, int by, int bz) {
         Block block = world.getBlock(bx, by, bz);
+
+        if (block instanceof GasAwareBlock gasAware) {
+            return gasAware.getOcclusionMask(world, bx, by, bz);
+        }
 
         if (block == Blocks.air) return 0;
         if (block.isOpaqueCube()) return FULLY_OCCLUDED;
@@ -367,25 +521,25 @@ public class EBSGasTracker implements Cloneable {
         return out;
     }
 
-    private int getVolume(World world, int bx, int by, int bz) {
+    private float getVolume(World world, int bx, int by, int bz) {
         Block block = world.getBlock(bx, by, bz);
 
-        if (block == Blocks.air) return 15;
+        if (block instanceof GasAwareBlock gasAware) {
+            return gasAware.getVolume(world, bx, by, bz);
+        }
+
+        if (block == Blocks.air) return 1;
         if (block.isOpaqueCube()) return 0;
 
         if (block instanceof IFluidBlock fluid) {
-            float filled = Math.abs(fluid.getFilledPercentage(world, bx, by, bz));
-
-            return (int) (15 * filled);
+            return Math.abs(fluid.getFilledPercentage(world, bx, by, bz));
         }
 
         if (block instanceof BlockLiquid) {
-            float filled = BlockLiquid.getLiquidHeightPercent(world.getBlockMetadata(bx, by, bz));
-
-            return (int) (15 * filled);
+            return BlockLiquid.getLiquidHeightPercent(world.getBlockMetadata(bx, by, bz));
         }
 
-        return 15;
+        return 1;
     }
 
     private static int index(int x, int y, int z) {
@@ -417,7 +571,7 @@ public class EBSGasTracker implements Cloneable {
         WORLD_ATMOSPHERE;
     }
 
-    private static class VoxelView implements AutoCloseable {
+    public static class VoxelView implements AutoCloseable {
 
         private static final int GAS_PTR_MASK = 0b1111_1111_1111;
         private static final int GAS_PTR_PRESENCE = 0b1 << 14;
@@ -499,20 +653,32 @@ public class EBSGasTracker implements Cloneable {
             data[index] = data[index] & ~(OCCLUSION_MASK << 20) | ((mask & OCCLUSION_MASK) << 20);
         }
 
-        public int getVolume() {
-            int value = data[index];
-
-            return value >> 15 & VOLUME_MASK;
+        private static float map(float x, float in_min, float in_max, float out_min, float out_max) {
+            return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
         }
 
-        public void setVolume(int volume) {
-            data[index] = data[index] & ~(VOLUME_MASK << 15) | ((volume & VOLUME_MASK) << 15);
+        private static int clamp(int x, int min, int max) {
+            return Math.max(min, Math.min(max, x));
+        }
+
+        public float getVolume() {
+            int value = data[index];
+
+            int volume = value >> 15 & VOLUME_MASK;
+
+            return map(volume, 0, 15, 0, 1);
+        }
+
+        public void setVolume(float volume) {
+            int quantized = (int) map(volume, 0, 1, 0, 15);
+
+            data[index] = data[index] & ~(VOLUME_MASK << 15) | ((clamp(quantized, 0, 15) & VOLUME_MASK) << 15);
         }
 
         @Override
         public String toString() {
             return String.format(
-                "VoxelView{status=%s, has gas=%s, gas pointer=%s, occlusion=%s, volume=%d}",
+                "VoxelView{status=%s, has gas=%s, gas pointer=%s, occlusion=%s, volume=%.2fm^3}",
                 getStatus(),
                 hasGasPointer(),
                 getGasPointer(),

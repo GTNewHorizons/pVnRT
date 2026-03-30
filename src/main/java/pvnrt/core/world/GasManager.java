@@ -1,5 +1,6 @@
 package pvnrt.core.world;
 
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
@@ -11,6 +12,7 @@ import com.gtnewhorizon.gtnhlib.hash.Fnv1a32;
 import pvnrt.core.data.EBSGasTracker;
 import pvnrt.gas.GasList;
 import pvnrt.gas.IGasList;
+import pvnrt.gas.MutableGasList;
 import pvnrt.gas.WorldGasProvider;
 
 public class GasManager {
@@ -49,7 +51,7 @@ public class GasManager {
         return tracker.getStatus(x & 0xF, y & 0xF, z & 0xF);
     }
 
-    public IGasList getGas(int x, int y, int z) {
+    public MutableGasList getVoxelGas(int x, int y, int z) {
         if (!world.getChunkProvider().chunkExists(x >> 4, z >> 4)) {
             return getAtmosphere();
         }
@@ -69,6 +71,28 @@ public class GasManager {
         }
 
         return tracker.getContents(x & 0xF, y & 0xF, z & 0xF);
+    }
+
+    public float getVoxelVolume(int x, int y, int z) {
+        if (!world.getChunkProvider().chunkExists(x >> 4, z >> 4)) {
+            return 1;
+        }
+
+        Chunk chunk = world.getChunkFromBlockCoords(x, z);
+
+        ExtendedBlockStorage ebs = chunk.getBlockStorageArray()[y >> 4];
+
+        if (ebs == null) {
+            return 1;
+        }
+
+        EBSGasTracker tracker = ((EBSExt) ebs).pvnrt$getGasTracker();
+
+        if (tracker == null) {
+            return 1;
+        }
+
+        return tracker.getVolume(x & 0xF, y & 0xF, z & 0xF);
     }
 
     public String populate(int x, int y, int z) {
@@ -119,7 +143,7 @@ public class GasManager {
         return ((EBSExt) ebs).pvnrt$getGasTracker();
     }
 
-    public IGasList getAtmosphere() {
+    public MutableGasList getAtmosphere() {
         return world.provider instanceof WorldGasProvider provider ? provider.getAtmosphericGasses() : IGasList.EMPTY;
     }
 
@@ -155,6 +179,13 @@ public class GasManager {
                 }
 
                 tracker.tick();
+
+                NBTTagCompound data = ((EBSExt) ebs).pvnrt$getTrackerData();
+
+                if (data != null) {
+                    ((EBSExt) ebs).pvnrt$setTrackerData(null);
+                    tracker.load(data);
+                }
             }
         }
 
