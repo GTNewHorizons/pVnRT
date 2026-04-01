@@ -1,5 +1,6 @@
 package pvnrt.core.data;
 
+import java.nio.ByteBuffer;
 import java.util.Iterator;
 
 import gnu.trove.procedure.TIntObjectProcedure;
@@ -25,4 +26,12 @@ public interface PrimitiveBuffer<View extends AutoCloseable> {
 
     /// Iterates over all contained objects. The [View] is one object that is suitably mutated.
     Iterator<View> iteratorFast();
+
+    /// Converts this buffer to a direct memory buffer, for use with JNI.
+    ByteBuffer toDirectBuffer();
+
+    /// Loads this buffer with data from a memory buffer, which is typically provided by JNI. The buffer may not be direct.
+    /// May throw an [IllegalArgumentException] if the buffer is the incorrect size, if this buffer is fixed length.
+    /// This buffer should resize itself accordingly (to match the direct buffer) if possible.
+    void fromBuffer(ByteBuffer buffer);
 }

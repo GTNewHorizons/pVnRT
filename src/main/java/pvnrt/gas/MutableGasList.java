@@ -18,7 +18,7 @@ public interface MutableGasList extends IGasList {
 
     MutableGasList remove(IGas gas, float amount);
 
-    float mix(MutableGasList other, float ourVolume, float theirVolume);
+    float mix(MutableGasList other, float ourVolume, float theirVolume, float pressureBias);
 
     void addEnergy(float delta);
 }

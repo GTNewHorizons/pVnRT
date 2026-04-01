@@ -3,7 +3,7 @@ package pvnrt.core.world;
 import net.minecraft.nbt.NBTTagCompound;
 
 import gnu.trove.list.array.TLongArrayList;
-import pvnrt.core.data.EBSGasTracker;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 public interface EBSExt {
 
@@ -13,5 +13,5 @@ public interface EBSExt {
     EBSGasTracker pvnrt$getGasTracker();
     void pvnrt$setGasTracker(EBSGasTracker tracker);
 
-    TLongArrayList pvnrt$getPendingNeighborUpdates();
+    LongArrayList pvnrt$getPendingNeighborUpdates();
 }

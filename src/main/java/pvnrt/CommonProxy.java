@@ -9,15 +9,18 @@ import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
 import cpw.mods.fml.common.registry.GameRegistry;
 import pvnrt.block.BlockFan;
-import pvnrt.block.TileEntityFan;
 import pvnrt.core.world.GasDataManager;
+import pvnrt.gas.GasRegistry;
 import pvnrt.item.ItemAtmoScanner;
 import pvnrt.item.ItemGasDebugger;
 import pvnrt.networking.PVNRTNetwork;
+import pvnrt.rust.NativeGasSimulator;
 
 public class CommonProxy {
 
     public void preInit(FMLPreInitializationEvent event) {
+        NativeGasSimulator.init();
+
         Config.synchronizeConfiguration(event.getSuggestedConfigurationFile());
 
         PVNRTNetwork.init();
@@ -26,14 +29,15 @@ public class CommonProxy {
         GameRegistry.registerItem(new ItemGasDebugger(), "gasdebugger");
 
         GameRegistry.registerBlock(BlockFan.FAN, "fan");
-        GameRegistry.registerTileEntity(TileEntityFan.class, "pvnrt:fan");
     }
 
     public void init(FMLInitializationEvent event) {
         DataRegistry.registerDataManager(new GasDataManager(), 0);
     }
 
-    public void postInit(FMLPostInitializationEvent event) {}
+    public void postInit(FMLPostInitializationEvent event) {
+        GasRegistry.initIds();
+    }
 
     public void serverStarting(FMLServerStartingEvent event) {}
 

@@ -106,9 +106,9 @@ public class GradientRenderer {
                         x3,
                         y3,
                         z3,
-                        x + x2 + (rng.nextFloat() * 0.1 - 0.05),
-                        y + y2 + (rng.nextFloat() * 0.1 - 0.05),
-                        z + z2 + (rng.nextFloat() * 0.1 - 0.05),
+                        x3 + x2 + (rng.nextFloat() * 0.1 - 0.05),
+                        y3 + y2 + (rng.nextFloat() * 0.1 - 0.05),
+                        z3 + z2 + (rng.nextFloat() * 0.1 - 0.05),
                         now + rng.nextLong() % 500_000_000));
                 }
 
@@ -149,10 +149,6 @@ public class GradientRenderer {
 
                 GL11.glPopMatrix();
             }
-
-//            int verts = (particles.size() * 4 + 4095) & ~4095;
-
-//            vbo.allocate(verts, GL15.GL_STREAM_DRAW);
 
             CapturingTessellator tessellator = TessellatorManager.startCapturingAndGet();
             tessellator.startDrawingQuads();

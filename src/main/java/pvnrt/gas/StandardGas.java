@@ -8,15 +8,29 @@ public class StandardGas implements IGas {
     private final float molarWeight;
     private final float specificHeatCapacity;
 
+    private int numericId;
+
     public StandardGas(ResourceLocation id, float molarWeight, float specificHeatCapacity) {
         this.id = id;
         this.molarWeight = molarWeight;
         this.specificHeatCapacity = specificHeatCapacity;
+
+        GasRegistry.register(this);
     }
 
     @Override
     public ResourceLocation getId() {
         return id;
+    }
+
+    @Override
+    public int getNumericId() {
+        return numericId;
+    }
+
+    @Override
+    public void setNumericId(int numericId) {
+        this.numericId = numericId;
     }
 
     @Override

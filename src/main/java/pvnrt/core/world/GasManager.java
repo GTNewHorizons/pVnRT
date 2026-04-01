@@ -9,7 +9,6 @@ import net.minecraft.world.gen.ChunkProviderServer;
 import org.jetbrains.annotations.Nullable;
 
 import com.gtnewhorizon.gtnhlib.hash.Fnv1a32;
-import pvnrt.core.data.EBSGasTracker;
 import pvnrt.gas.GasList;
 import pvnrt.gas.IGasList;
 import pvnrt.gas.MutableGasList;

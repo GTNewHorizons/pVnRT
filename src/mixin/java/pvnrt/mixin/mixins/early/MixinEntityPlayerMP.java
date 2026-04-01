@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import pvnrt.core.data.EBSGasTracker;
+import pvnrt.core.world.EBSGasTracker;
 import pvnrt.core.world.GasManager;
 
 @Mixin(EntityPlayerMP.class)

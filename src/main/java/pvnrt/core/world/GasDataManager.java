@@ -10,7 +10,6 @@ import org.jetbrains.annotations.Nullable;
 import com.falsepattern.chunk.api.DataManager;
 import com.falsepattern.chunk.api.DataManager.SubChunkDataManager;
 import pvnrt.PVNRT;
-import pvnrt.core.data.EBSGasTracker;
 
 public class GasDataManager implements DataManager, SubChunkDataManager {
 

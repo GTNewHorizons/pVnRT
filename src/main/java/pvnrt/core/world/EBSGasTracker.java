@@ -1,5 +1,6 @@
-package pvnrt.core.data;
+package pvnrt.core.world;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -21,8 +22,10 @@ import org.joml.Vector3ic;
 import com.gtnewhorizon.gtnhlib.util.CoordinatePacker;
 import gnu.trove.procedure.TIntObjectProcedure;
 import pvnrt.block.GasAwareBlock;
-import pvnrt.core.world.EBSExt;
-import pvnrt.core.world.GasManager;
+import pvnrt.core.data.BooleanArray3D;
+import pvnrt.core.data.ByteArray3D;
+import pvnrt.core.data.PrimitiveBuffer;
+import pvnrt.core.data.SimpleSparseSet;
 import pvnrt.gas.GasList;
 import pvnrt.gas.IGasList;
 import pvnrt.gas.MutableGasList;
@@ -43,6 +46,8 @@ public class EBSGasTracker implements Cloneable {
     private GasBuffer gasses = new GasBuffer();
     /// Voxels that are actively being simulated.
     private BooleanArray3D activeVoxels = new BooleanArray3D(16, 16, 16);
+    /// Blocks that want to have [GasAwareBlock#doGasTick(EBSGasTracker, int, int, int, GradientBuffer)] called.
+    private BooleanArray3D tickingBlocks = new BooleanArray3D(16, 16, 16);
 
     private NBTTagCompound data;
 
@@ -111,12 +116,19 @@ public class EBSGasTracker implements Cloneable {
                     true,
                     gradients,
                     null);
-
-                return true;
             });
 
             updates.clear();
+        }
 
+        for (Vector3ic tick : tickingBlocks) {
+            final int x = ebsX * 16 + tick.x();
+            final int y = ebsY * 16 + tick.y();
+            final int z = ebsZ * 16 + tick.z();
+
+            if (world.getBlock(x, y, z) instanceof GasAwareBlock gasAware) {
+                gasAware.doGasTick(world, x, y, z, this, gradients);
+            }
         }
 
         for (Vector3ic pos : activeVoxels) {
@@ -172,7 +184,7 @@ public class EBSGasTracker implements Cloneable {
                             MutableGasList secondaryGas = tracker.getGasInfo(secondary);
 
                             if (secondaryGas != null) {
-                                float mag = primaryGas.mix(secondaryGas, primary.getVolume(), secondary.getVolume());
+                                float mag = primaryGas.mix(secondaryGas, primary.getVolume(), secondary.getVolume(), 0f);
 
                                 gx += mag * dir.offsetX;
                                 gy += mag * dir.offsetY;
@@ -291,6 +303,7 @@ public class EBSGasTracker implements Cloneable {
     public void populate(HeightMap heightMap, int x, int y, int z, boolean incremental, @Nullable GradientBuffer gradients, @Nullable ByteArray3D occlusionCache) {
         if (incremental) {
             activeVoxels.clear(x, y, z);
+            tickingBlocks.clear(x, y, z);
         }
 
         GasInfo existingGas = null;
@@ -306,7 +319,13 @@ public class EBSGasTracker implements Cloneable {
         final int eY = ebsY * 16;
         final int eZ = ebsZ * 16;
 
-        // Calculate side presence mask
+        if (world.getBlock(eX + x, eY + y, eZ + z) instanceof GasAwareBlock gasAware) {
+            if (gasAware.processesGasTicks(world, eX + x, eY + y, eZ + z)) {
+                tickingBlocks.set(x, y, z);
+            }
+        }
+
+            // Calculate side presence mask
         int occlusion = occlusionCache != null ?
             occlusionCache.get(x + 4, y + 4, z + 4) :
             getOcclusionMask(world, eX + x, eY + y, eZ + z);
@@ -315,6 +334,12 @@ public class EBSGasTracker implements Cloneable {
         if (occlusion == FULLY_OCCLUDED) {
             if (existingGas != null) {
                 pushGasOut(x, y, z, existingGas, gradients);
+            }
+
+            try (VoxelView voxel = this.getVoxel(x, y, z)) {
+                voxel.setStatus(VoxelStatus.OCCLUDED);
+                voxel.setOcclusionMask(FULLY_OCCLUDED);
+                voxel.setVolume(0);
             }
 
             return;
@@ -781,6 +806,16 @@ public class EBSGasTracker implements Cloneable {
                     return handle;
                 }
             };
+        }
+
+        @Override
+        public ByteBuffer toDirectBuffer() {
+            return null;
+        }
+
+        @Override
+        public void fromBuffer(ByteBuffer buffer) {
+
         }
 
         @Override

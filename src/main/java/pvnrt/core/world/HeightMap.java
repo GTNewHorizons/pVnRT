@@ -1,4 +1,4 @@
-package pvnrt.core.data;
+package pvnrt.core.world;
 
 public interface HeightMap {
 

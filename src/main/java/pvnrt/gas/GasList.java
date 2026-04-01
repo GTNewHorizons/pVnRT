@@ -158,7 +158,7 @@ public class GasList implements Cloneable, MutableGasList {
     }
 
     @Override
-    public float mix(MutableGasList other, float ourVolume, float theirVolume) {
+    public float mix(MutableGasList other, float ourVolume, float theirVolume, float pressureBias) {
         // Single pass over this: total moles and mixture heat capacity (J/K for the whole voxel).
         // Cp_total = sum(n_i * shc_i * M_i), so T = energy / Cp_total via H = n*Cp*T.
         float molsA = 0f, heatCapA = 0f;
@@ -199,7 +199,7 @@ public class GasList implements Cloneable, MutableGasList {
         if (tempB < 1f) tempB = 1f;
 
         // pV = nRT
-        float pressureA = molsA * R * tempA / ourVolume;
+        float pressureA = molsA * R * tempA / ourVolume + pressureBias;
         float pressureB = molsB * R * tempB / theirVolume;
 
         float deltaP = pressureA - pressureB;

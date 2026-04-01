@@ -1,0 +1,16 @@
+[package]
+name = "gas-sim"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni-export = { path = "../jni-export" }
+jni = "0.21"
+bitfield = "0.19"
+smallvec = "1.15.1"
+num = "0.4.3"
+bit-set = "0.10.0"
+

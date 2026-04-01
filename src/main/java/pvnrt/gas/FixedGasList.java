@@ -58,7 +58,7 @@ public class FixedGasList implements MutableGasList {
     }
 
     @Override
-    public float mix(MutableGasList other, float ourVolume, float theirVolume) {
+    public float mix(MutableGasList other, float ourVolume, float theirVolume, float pressureBias) {
         return 0;
     }
 

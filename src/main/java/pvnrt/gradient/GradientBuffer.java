@@ -1,5 +1,6 @@
 package pvnrt.gradient;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.Iterator;
 
@@ -136,6 +137,33 @@ public class GradientBuffer implements PrimitiveBuffer<GradientView>, IGradientB
                 return handle;
             }
         };
+    }
+
+    @Override
+    public ByteBuffer toDirectBuffer() {
+        final IntArrayList data = this.data;
+        final int size = data.size();
+
+        ByteBuffer buffer = ByteBuffer.allocateDirect(size * 4);
+
+        for (int i = 0; i < size; i++) {
+            buffer.putInt(data.getInt(i));
+        }
+
+        buffer.flip();
+
+        return buffer;
+    }
+
+    @Override
+    public void fromBuffer(ByteBuffer buffer) {
+        final int len = buffer.remaining() / 4;
+
+        this.data.size(len);
+
+        for (int i = 0; i < len; i++) {
+            this.data.set(i, buffer.getInt());
+        }
     }
 
     public static class GradientView implements AutoCloseable {

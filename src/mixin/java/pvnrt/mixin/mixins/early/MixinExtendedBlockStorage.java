@@ -7,7 +7,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 
 import gnu.trove.list.array.TLongArrayList;
-import pvnrt.core.data.EBSGasTracker;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import pvnrt.core.world.EBSGasTracker;
 import pvnrt.core.world.EBSExt;
 
 @Mixin(ExtendedBlockStorage.class)
@@ -18,7 +19,7 @@ public class MixinExtendedBlockStorage implements EBSExt {
     @Unique
     private EBSGasTracker pvnrt$tracker;
     @Unique
-    private final TLongArrayList pvnrt$pendingNeighborUpdates = new TLongArrayList();
+    private LongArrayList updates = new LongArrayList();
 
     @Override
     public NBTTagCompound pvnrt$getTrackerData() {
@@ -41,7 +42,7 @@ public class MixinExtendedBlockStorage implements EBSExt {
     }
 
     @Override
-    public TLongArrayList pvnrt$getPendingNeighborUpdates() {
-        return pvnrt$pendingNeighborUpdates;
+    public LongArrayList pvnrt$getPendingNeighborUpdates() {
+        return updates;
     }
 }

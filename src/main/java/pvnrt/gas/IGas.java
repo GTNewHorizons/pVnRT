@@ -6,6 +6,9 @@ public interface IGas {
 
     ResourceLocation getId();
 
+    int getNumericId();
+    void setNumericId(int id);
+
     String getDisplayName(GasStack stack);
 
     /// Calculates this gas's statistics (state of matter, temperature, pressure, etc) for a given amount of gas in a
