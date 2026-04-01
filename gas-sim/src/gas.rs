@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     fmt::{Debug, Display},
     iter::Empty,
-    mem::{transmute, transmute_copy},
+    mem::transmute,
     ops::{Deref, DerefMut},
     pin::Pin,
     sync::Arc,
@@ -26,10 +26,10 @@ pub fn map<T: Num + Copy>(x: T, in_min: T, in_max: T, out_min: T, out_max: T) ->
 bit_struct! {
     pub struct Voxel: u32 {
         gas_pointer: usize [0..12],
-        has_gas_pointer: bool [13],
-        is_atmosphere: bool [14],
-        occlusion_mask: u32 [15..21],
-        packed_volume: u32 [22..26],
+        has_gas_pointer: bool [12],
+        is_atmosphere: bool [13],
+        occlusion_mask: u32 [14..20],
+        packed_volume: u32 [20..24],
     }
 }
 
@@ -306,12 +306,13 @@ fn gas_mols_and_heat_cap(gasses: &[GasStack], gas_data: &[GasData]) -> (f32, f32
 /// A → B, negative means B → A.
 ///
 /// `gas_data` provides molar weight and specific heat capacity indexed by GasId.
-fn mix(
+pub fn mix(
     a: &mut GasBuffer,
     b: &mut GasBuffer,
     volume_a: f32,
     volume_b: f32,
     pressure_bias: f32,
+    check_valve: bool,
     gas_data: &[GasData],
 ) -> f32 {
     if matches!(b, GasBuffer::Empty(_)) {
@@ -349,6 +350,10 @@ fn mix(
     let total_p = pressure_a + pressure_b;
 
     if total_p == 0.0 || delta_p == 0.0 {
+        return 0.0;
+    }
+
+    if check_valve && pressure_a < pressure_b {
         return 0.0;
     }
 
@@ -392,7 +397,7 @@ fn mix(
 }
 
 #[derive(Debug, Clone)]
-pub struct GasListPointer(Pin<Box<GasList>>);
+pub struct GasListPointer(pub Pin<Box<GasList>>);
 
 impl Default for GasListPointer {
     fn default() -> Self {
@@ -592,12 +597,12 @@ impl IGasList for GasBuffer {
 /// so `flag()` values are identical to ForgeDirection.flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    Down,
-    Up,
-    North,
-    South,
-    West,
-    East,
+    Down = 0,
+    Up = 1,
+    North = 2,
+    South = 3,
+    West = 4,
+    East = 5,
 }
 
 impl Direction {
@@ -686,6 +691,19 @@ pub struct GasWorld {
 }
 
 impl GasWorld {
+    pub fn get_voxel(&self, x: i32, y: i32, z: i32) -> Voxel {
+        let (key, lx, ly, lz) = resolve_tracker(x >> 4, y >> 4, z >> 4, x, y, z);
+
+        let tracker = match self.trackers.get(&key) {
+            Some(t) => t,
+            None => {
+                return Voxel::default();
+            }
+        };
+
+        tracker.get_voxel(lx, ly, lz)
+    }
+
     pub fn get_gasses(&self, x: i32, y: i32, z: i32) -> GasBuffer {
         let (key, lx, ly, lz) = resolve_tracker(x >> 4, y >> 4, z >> 4, x, y, z);
 
@@ -722,9 +740,33 @@ pub struct GasData {
     pub specific_heat_capacity: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub struct Gradient(u32);
+bit_struct! {
+    pub struct Gradient: u32 {
+        x: u32 [0..4],
+        y: u32 [4..8],
+        z: u32 [8..12],
+        dir: usize [12..15],
+        magnitude: u32 [15..19],
+    }
+}
+
+impl Gradient {
+    pub fn get_real_dir(&self) -> Direction {
+        Direction::VALID[self.get_dir()]
+    }
+
+    pub fn set_real_dir(&mut self, dir: Direction) {
+        self.set_dir(dir as usize);
+    }
+
+    pub fn get_real_magnitude(&self) -> f32 {
+        self.get_magnitude() as f32 * 0.25f32
+    }
+
+    pub fn set_real_magnitude(&mut self, mag: f32) {
+        self.set_magnitude(((mag * 4f32) as u32).clamp(0, 15));
+    }
+}
 
 pub struct GradientBuffer {
     pub gradients: Vec<Gradient>,
@@ -737,28 +779,18 @@ impl GradientBuffer {
         }
     }
 
-    /// Packs a gradient entry into the buffer, matching GradientBuffer.addGradient.
-    ///
-    /// Layout (matches Java GradientView):
-    /// - Bits  0– 3: X position (0–15, masked)
-    /// - Bits  4– 7: Y position (0–15, masked)
-    /// - Bits  8–11: Z position (0–15, masked)
-    /// - Bits 12–16: X gradient (0–31, mapped from [-2, +2] via scale 8, bias +15)
-    /// - Bits 17–21: Y gradient
-    /// - Bits 22–26: Z gradient
-    pub fn add_gradient(&mut self, x: u32, y: u32, z: u32, gx: f32, gy: f32, gz: f32) {
-        let encode = |v: f32| -> u32 {
-            ((v * 8.0) as i32).clamp(-15, 15) as u32 + 15 // 0..=30, fits in 5 bits (& 31)
-        };
+    pub fn add_gradient(&mut self, x: u32, y: u32, z: u32, dir: Direction, mag: f32) {
+        let mut grad = Gradient::default();
 
-        let packed = ((x & 0xF) as u32)
-            | (((y & 0xF) as u32) << 4)
-            | (((z & 0xF) as u32) << 8)
-            | ((encode(gx) & 31) << 12)
-            | ((encode(gy) & 31) << 17)
-            | ((encode(gz) & 31) << 22);
+        grad.set_x(x);
+        grad.set_y(y);
+        grad.set_z(z);
 
-        self.gradients.push(Gradient(packed));
+        grad.set_real_dir(dir);
+
+        grad.set_real_magnitude(mag);
+
+        self.gradients.push(grad);
     }
 
     pub fn as_byte_array<'local>(&self, env: &JNIEnv<'local>) -> JPrimitiveArray<'local, i8> {
@@ -908,14 +940,7 @@ pub fn push_gas_out(
         presence &= !dir.flag();
 
         if let Some(grads) = gradients {
-            grads.add_gradient(
-                x,
-                y,
-                z,
-                dx as f32 * total_amount_fraction,
-                dy as f32 * total_amount_fraction,
-                dz as f32 * total_amount_fraction,
-            );
+            grads.add_gradient(x, y, z, dir, total_amount_fraction * 2f32);
         }
     }
 }
@@ -932,9 +957,9 @@ bit_struct! {
         x: u32 [0..4],
         y: u32 [4..8],
         z: u32 [8..12],
-        is_atmosphere: bool [13],
-        occlusion_mask: u32 [14..20],
-        volume: u32 [21..27],
+        is_atmosphere: bool [12],
+        occlusion_mask: u32 [13..20],
+        volume: u32 [20..26],
     }
 }
 
@@ -1105,7 +1130,7 @@ impl GasWorldDaemon {
 
                 let primary = (*tracker).get_voxel(x, y, z);
 
-                for dir in &Direction::VALID {
+                for dir in Direction::VALID {
                     if (primary.get_occlusion_mask() & dir.flag()) != 0 {
                         continue;
                     }
@@ -1162,20 +1187,14 @@ impl GasWorldDaemon {
                         primary.get_volume(),
                         secondary.get_volume(),
                         0f32,
+                        false,
                         &world.gasses,
                     );
 
                     if moved > 0.1
                         && let Some(gradients) = &mut gradients
                     {
-                        gradients.add_gradient(
-                            x,
-                            y,
-                            z,
-                            dir.offset().0 as f32 * moved,
-                            dir.offset().1 as f32 * moved,
-                            dir.offset().2 as f32 * moved,
-                        );
+                        gradients.add_gradient(x, y, z, dir, moved);
                     }
                 }
             }

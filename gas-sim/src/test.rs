@@ -1,4 +1,6 @@
-use crate::gas::{FixedGasList, GasData, GasList, GasListBuilder, GasWorldDaemon, VoxelPatch};
+use crate::gas::{
+    FixedGasList, GasData, GasList, GasListBuilder, GasWorldDaemon, Voxel, VoxelPatch,
+};
 
 extern crate test;
 
@@ -37,6 +39,21 @@ fn atmosphere() -> GasList {
 }
 
 #[test]
+fn test_packing() {
+    let mut voxel = VoxelPatch::default();
+
+    voxel.set_z(15);
+
+    assert_eq!(voxel.get_z(), 15);
+    assert!(!voxel.get_is_atmosphere());
+
+    voxel.set_is_atmosphere(true);
+    voxel.set_z(0);
+
+    assert!(voxel.get_is_atmosphere());
+}
+
+#[test]
 fn test_simple() {
     let world = GasWorldDaemon::new(
         GASSES.iter().cloned().collect(),
@@ -62,8 +79,6 @@ fn test_simple() {
     dbg!(&world.get_gasses(0, 0, 0));
 
     world.free();
-
-    panic!();
 }
 
 #[bench]

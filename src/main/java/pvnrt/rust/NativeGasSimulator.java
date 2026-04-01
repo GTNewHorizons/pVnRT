@@ -2,17 +2,17 @@ package pvnrt.rust;
 
 import java.nio.ByteBuffer;
 import java.nio.file.Paths;
-import java.util.List;
 
 import pvnrt.gas.FixedGasList;
-import pvnrt.gas.IGas;
+import pvnrt.gas.GasList;
+import pvnrt.gas.IGasList;
 import pvnrt.gradient.GradientBuffer;
 
 public class NativeGasSimulator implements AutoCloseable {
 
     private long daemon;
 
-    public NativeGasSimulator(List<IGas> gasses, FixedGasList atmosphere) {
+    public NativeGasSimulator(FixedGasList atmosphere) {
         ByteBuffer gasBuffer = GasDataBuffer.fromGasRegistry().toDirectBuffer();
         ByteBuffer atmoBuffer = GasStackBuffer.fromGasList(atmosphere).toDirectBuffer();
 
@@ -51,9 +51,42 @@ public class NativeGasSimulator implements AutoCloseable {
         gradients.fromBuffer(ByteBuffer.wrap(gradientData));
     }
 
+    public String getVoxelStatus(int x, int y, int z) {
+        return get_voxel_status(daemon, x, y, z);
+    }
+
+    public GasList getVoxelContents(int x, int y, int z) {
+        byte[] gasData = get_voxel_contents(daemon, x, y, z);
+
+        if (gasData == null) return null;
+
+        GasStackBuffer buffer = new GasStackBuffer();
+
+        buffer.fromBuffer(ByteBuffer.wrap(gasData));
+
+        return buffer.toGasList();
+    }
+
+    public void addGas(int x, int y, int z, IGasList gas) {
+        add_gas(daemon, x, y, z, GasStackBuffer.fromGasList(gas).toDirectBuffer());
+    }
+
+    public Voxel getVoxelInfo(int x, int y, int z) {
+        return new Voxel(get_voxel(daemon,x , y, z));
+    }
+
+    public float mixGasses(int x1, int y1, int z1, int x2, int y2, int z2, float pressureBias, boolean checkValve) {
+        return mix_gas(daemon, x1, y1, z1, x2, y2, z2, pressureBias, checkValve);
+    }
+
     private static native long init(ByteBuffer gasInfo, ByteBuffer atmoBuffer);
     private static native void free(long world);
     private static native void add_ebs(long world, int x, int y, int z);
     private static native byte[] patch_ebs(long world, int x, int y, int z, ByteBuffer patches, boolean trackGradients);
     private static native byte[] tick_ebs(long world, int x, int y, int z, boolean trackGradients);
+    private static native String get_voxel_status(long world, int x, int y, int z);
+    private static native byte[] get_voxel_contents(long world, int x, int y, int z);
+    private static native void add_gas(long world, int x, int y, int z, ByteBuffer gas);
+    private static native int get_voxel(long world, int x, int y, int z);
+    private static native float mix_gas(long world, int x1, int y1, int z1, int x2, int y2, int z2, float pressureBias, boolean checkValve);
 }

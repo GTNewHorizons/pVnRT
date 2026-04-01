@@ -37,7 +37,7 @@ public class ItemGasDebugger extends Item {
                     GasList gas = new GasList();
                     gas.addAt(PVNRT.OXYGEN, 1000, 293);
                     player.addChatComponentMessage(new ChatComponentText("Ejecting " + gas));
-                    manager.eject(x, y, z, gas);
+                    manager.addGas(x, y, z, gas);
                 }
             } else {
                 player.addChatComponentMessage(new ChatComponentText("missing"));

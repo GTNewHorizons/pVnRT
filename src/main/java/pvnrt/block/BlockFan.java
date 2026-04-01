@@ -82,16 +82,9 @@ public class BlockFan extends Block implements GasAwareBlock {
 
         var manager = GasManager.getGasManager(world);
 
-        var src = manager.getVoxelGas(x, y, z);
-        var dest = manager.getVoxelGas(x + dir.offsetX, y + dir.offsetY, z + dir.offsetZ);
+        float moved = manager.mixGasses(x, y, z, x + dir.offsetX, y + dir.offsetY, z + dir.offsetZ, 100_000, true);
 
-        float delta = src.mix(
-            dest,
-            manager.getVoxelVolume(x, y, z),
-            manager.getVoxelVolume(x + dir.offsetX, y + dir.offsetY, z + dir.offsetZ),
-            100_000f);
-
-        if (gradients != null && delta > 0.01) {
+        if (gradients != null && moved > 0.01) {
             gradients.addGradient(x, y, z, dir.offsetX * 1.75f, dir.offsetY * 1.75f, dir.offsetZ * 1.75f);
         }
     }

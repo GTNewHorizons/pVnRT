@@ -4,6 +4,8 @@ import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.Iterator;
 
+import net.minecraftforge.common.util.ForgeDirection;
+
 import gnu.trove.procedure.TIntObjectProcedure;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import pvnrt.core.data.PrimitiveBuffer;
@@ -206,22 +208,14 @@ public class GradientBuffer implements PrimitiveBuffer<GradientView>, IGradientB
             return (data.getInt(index) >> 8) & 0xF;
         }
 
-        public float gx() {
-            int value = (data.getInt(index) >> 12) & 31;
+        public ForgeDirection getDirection() {
+            int dir = (data.getInt(index) >> 12) & 0b111;
 
-            return (value - 15) * 0.125f;
+            return ForgeDirection.getOrientation(dir);
         }
 
-        public float gy() {
-            int value = (data.getInt(index) >> 17) & 31;
-
-            return (value - 15) * 0.125f;
-        }
-
-        public float gz() {
-            int value = (data.getInt(index) >> 22) & 31;
-
-            return (value - 15) * 0.125f;
+        public float getMagnitude() {
+            return ((data.getInt(index) >> 15) & 0b1111) * 0.25f;
         }
     }
 }

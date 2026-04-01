@@ -21,6 +21,10 @@ public class GasStackBuffer implements PrimitiveBuffer<GasStackView> {
 
     private final IntArrayList data = new IntArrayList();
 
+    public GasStackBuffer() {
+        data.size(1);
+    }
+
     public static GasStackBuffer fromGasList(IGasList list) {
         GasStackBuffer buffer = new GasStackBuffer();
 

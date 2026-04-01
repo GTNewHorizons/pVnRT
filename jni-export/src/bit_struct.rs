@@ -1,8 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-    Attribute, Ident, LitInt, Token, Type, Visibility,
-    braced, bracketed,
+    Attribute, Ident, LitInt, Token, Type, Visibility, braced, bracketed,
     parse::{Parse, ParseStream, Result},
 };
 
@@ -66,7 +65,13 @@ impl Parse for BitStructDef {
                 ));
             }
 
-            fields.push(BitField { attrs, name, ty, start, end });
+            fields.push(BitField {
+                attrs,
+                name,
+                ty,
+                start,
+                end,
+            });
 
             // Allow trailing comma
             if content.peek(Token![,]) {
@@ -74,7 +79,13 @@ impl Parse for BitStructDef {
             }
         }
 
-        Ok(Self { attrs, vis, name, backing_type, fields })
+        Ok(Self {
+            attrs,
+            vis,
+            name,
+            backing_type,
+            fields,
+        })
     }
 }
 
@@ -105,16 +116,25 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
         let getter = format_ident!("get_{}", field_name);
         let setter = format_ident!("set_{}", field_name);
 
+        let doc1 = format!(
+            "Start: {start}. End: {}. Bits: {}. Range: 0..={}",
+            field.end,
+            bits,
+            (0b1 << bits) - 1
+        );
+
         if is_bool_type(field_ty) {
             methods.push(quote! {
                 #(#field_attrs)*
                 #[inline]
+                #[doc = #doc1]
                 pub fn #getter(self) -> bool {
                     (self.0 >> #start) & 1 != 0
                 }
 
                 #(#field_attrs)*
                 #[inline]
+                #[doc = #doc1]
                 pub fn #setter(&mut self, value: bool) {
                     if value {
                         self.0 = self.0 | (1 << #start);
@@ -125,17 +145,23 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
             });
         } else {
             // Compute the mask as a u64 literal; cast to the backing type in generated code.
-            let mask: u64 = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+            let mask: u64 = if bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            };
 
             methods.push(quote! {
                 #(#field_attrs)*
                 #[inline]
+                #[doc = #doc1]
                 pub fn #getter(self) -> #field_ty {
                     ((self.0 >> #start) & (#mask as #backing)) as #field_ty
                 }
 
                 #(#field_attrs)*
                 #[inline]
+                #[doc = #doc1]
                 pub fn #setter(&mut self, value: #field_ty) {
                     self.0 = self.0 & !(((#mask as #backing)) << #start)
                         | (((value as #backing) & (#mask as #backing)) << #start);

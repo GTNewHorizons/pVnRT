@@ -6,8 +6,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ActiveRenderInfo;
-import net.minecraft.util.MathHelper;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
+import net.minecraftforge.common.util.ForgeDirection;
 
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
@@ -81,34 +81,32 @@ public class GradientRenderer {
             Random rng = ThreadLocalRandom.current();
 
             gradients.forEachFast((int ignored, GradientView g) -> {
-                double dx = g.gx();
-                double dy = g.gy();
-                double dz = g.gz();
+                ForgeDirection dir = g.getDirection();
 
-                double mag = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                int dx = dir.offsetX;
+                int dy = dir.offsetY;
+                int dz = dir.offsetZ;
 
                 double x = g.x() + 0.5;
                 double y = g.y() + 0.5;
                 double z = g.z() + 0.5;
 
-                int count = MathHelper.ceiling_double_int(mag);
+                double mag = g.getMagnitude();
 
-                double x2 = dx / mag;
-                double y2 = dy / mag;
-                double z2 = dz / mag;
+                int count = mag >= 1f ? 4 : 2;
 
-                for (int i = 0; i <= Math.min(count, 4); i++) {
-                    double x3 = x + rng.nextFloat() * 0.8 - 0.4;
-                    double y3 = y + rng.nextFloat() * 0.8 - 0.4;
-                    double z3 = z + rng.nextFloat() * 0.8 - 0.4;
+                for (int i = 0; i < count; i++) {
+                    double x2 = x + rng.nextFloat() * 0.8 - 0.4;
+                    double y2 = y + rng.nextFloat() * 0.8 - 0.4;
+                    double z2 = z + rng.nextFloat() * 0.8 - 0.4;
 
                     particles.insert(new GradientParticle(
-                        x3,
-                        y3,
-                        z3,
-                        x3 + x2 + (rng.nextFloat() * 0.1 - 0.05),
-                        y3 + y2 + (rng.nextFloat() * 0.1 - 0.05),
-                        z3 + z2 + (rng.nextFloat() * 0.1 - 0.05),
+                        x2,
+                        y2,
+                        z2,
+                        x2 + dx * mag + (rng.nextFloat() * 0.1 - 0.05),
+                        y2 + dy * mag + (rng.nextFloat() * 0.1 - 0.05),
+                        z2 + dz * mag + (rng.nextFloat() * 0.1 - 0.05),
                         now + rng.nextLong() % 500_000_000));
                 }
 
@@ -135,17 +133,12 @@ public class GradientRenderer {
 
                 GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
                 GL11.glDepthMask(false);
-                GL11.glEnable(GL11.GL_BLEND);
                 GL11.glDisable(GL11.GL_TEXTURE_2D);
-                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                GL11.glAlphaFunc(GL11.GL_GREATER, 0.003921569F);
 
                 vbo.render();
 
-                GL11.glDisable(GL11.GL_BLEND);
                 GL11.glEnable(GL11.GL_TEXTURE_2D);
                 GL11.glDepthMask(true);
-                GL11.glAlphaFunc(GL11.GL_GREATER, 0.1F);
 
                 GL11.glPopMatrix();
             }
@@ -164,21 +157,13 @@ public class GradientRenderer {
             particles.removeIf(particle -> {
                 float life = (now - particle.start) / 1000000000f * 0.5f;
 
-                float alpha = 1f;
-
-                if (life < 0.2f) {
-                    alpha = linearCurve(life, 0, 0, 0.25f, 1f);
-                } else if (life > 0.8f) {
-                    alpha = linearCurve(life, 0.75f, 1f, 0f, 0f);
-                }
-
                 double x = lerp(life, particle.x1, particle.x2);
                 double y = lerp(life, particle.y1, particle.y2);
                 double z = lerp(life, particle.z1, particle.z2);
 
                 float scale = 0.005F;
 
-                tessellator.setColorRGBA_F(0.5f, 0.5f, 0.5f, alpha);
+                tessellator.setColorRGBA_F(0.5f, 0.5f, 0.5f, 1f);
                 tessellator.addVertex(x - rotX * scale - rotYZ * scale, y - rotXZ * scale, z - rotZ * scale - rotXY * scale);
                 tessellator.addVertex(x - rotX * scale + rotYZ * scale, y + rotXZ * scale, z - rotZ * scale + rotXY * scale);
                 tessellator.addVertex(x + rotX * scale + rotYZ * scale, y + rotXZ * scale, z + rotZ * scale + rotXY * scale);

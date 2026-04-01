@@ -9,10 +9,12 @@ import net.minecraft.world.gen.ChunkProviderServer;
 import org.jetbrains.annotations.Nullable;
 
 import com.gtnewhorizon.gtnhlib.hash.Fnv1a32;
+import pvnrt.gas.FixedGasList;
 import pvnrt.gas.GasList;
 import pvnrt.gas.IGasList;
 import pvnrt.gas.MutableGasList;
 import pvnrt.gas.WorldGasProvider;
+import pvnrt.rust.NativeGasSimulator;
 
 public class GasManager {
 
@@ -20,16 +22,26 @@ public class GasManager {
 
     public final World world;
 
+    public final NativeGasSimulator simulator;
+
     public GasManager(World world) {
         this.world = world;
+        simulator = new NativeGasSimulator(world.provider instanceof WorldGasProvider provider
+            ? provider.getAtmosphericGasses()
+            : new FixedGasList(new GasList()));
     }
 
     public static GasManager getGasManager(World world) {
         return ((WorldExt) world).pvnrt$getGasManager();
     }
 
+    public NativeGasSimulator getSimulator() {
+        return simulator;
+    }
+
     public String getVoxelStatus(int x, int y, int z) {
-        if (!world.getChunkProvider().chunkExists(x >> 4, z >> 4)) {
+        if (!world.getChunkProvider()
+            .chunkExists(x >> 4, z >> 4)) {
             return "missing chunk";
         }
 
@@ -47,33 +59,21 @@ public class GasManager {
             return "missing tracker";
         }
 
-        return tracker.getStatus(x & 0xF, y & 0xF, z & 0xF);
+        return getSimulator().getVoxelStatus(x, y, z);
     }
 
-    public MutableGasList getVoxelGas(int x, int y, int z) {
-        if (!world.getChunkProvider().chunkExists(x >> 4, z >> 4)) {
+    public IGasList getVoxelGas(int x, int y, int z) {
+        if (!world.getChunkProvider()
+            .chunkExists(x >> 4, z >> 4)) {
             return getAtmosphere();
         }
 
-        Chunk chunk = world.getChunkFromBlockCoords(x, z);
-
-        ExtendedBlockStorage ebs = chunk.getBlockStorageArray()[y >> 4];
-
-        if (ebs == null) {
-            return getAtmosphere();
-        }
-
-        EBSGasTracker tracker = ((EBSExt) ebs).pvnrt$getGasTracker();
-
-        if (tracker == null) {
-            return getAtmosphere();
-        }
-
-        return tracker.getContents(x & 0xF, y & 0xF, z & 0xF);
+        return getSimulator().getVoxelContents(x, y, z);
     }
 
     public float getVoxelVolume(int x, int y, int z) {
-        if (!world.getChunkProvider().chunkExists(x >> 4, z >> 4)) {
+        if (!world.getChunkProvider()
+            .chunkExists(x >> 4, z >> 4)) {
             return 1;
         }
 
@@ -91,11 +91,12 @@ public class GasManager {
             return 1;
         }
 
-        return tracker.getVolume(x & 0xF, y & 0xF, z & 0xF);
+        return getSimulator().getVoxelInfo(x, y, z).getRealVolume();
     }
 
     public String populate(int x, int y, int z) {
-        if (!world.getChunkProvider().chunkExists(x >> 4, z >> 4)) {
+        if (!world.getChunkProvider()
+            .chunkExists(x >> 4, z >> 4)) {
             return "missing chunk";
         }
 
@@ -118,16 +119,13 @@ public class GasManager {
         return "populated";
     }
 
-    public void eject(int x, int y, int z, GasList gas) {
-        EBSGasTracker tracker = getTracker(x >> 4, y >> 4, z >> 4);
-
-        if (tracker == null) return;
-
-        tracker.addGas(x & 0xF, y & 0xF, z & 0xF, gas);
+    public void addGas(int x, int y, int z, IGasList gas) {
+        getSimulator().addGas(x, y, z, gas);
     }
 
     public @Nullable EBSGasTracker getTracker(int x, int y, int z) {
-        if (!world.getChunkProvider().chunkExists(x, z)) {
+        if (!world.getChunkProvider()
+            .chunkExists(x, z)) {
             return null;
         }
 
@@ -142,6 +140,14 @@ public class GasManager {
         return ((EBSExt) ebs).pvnrt$getGasTracker();
     }
 
+    /// Mixes the gasses in two voxels.
+    /// @param pressureBias The bias to apply on the 1 -> 2 pressure differential (useful for things like fans)
+    /// @param checkValve When true, gas will not flow backwards into voxel 1 from voxel 2 if its volume is too low.
+    /// @return The number of mols transferred.
+    public float mixGasses(int x1, int y1, int z1, int x2, int y2, int z2, float pressureBias, boolean checkValve) {
+        return getSimulator().mixGasses(x1, y1, z1, x2, y2, z2, pressureBias, checkValve);
+    }
+
     public MutableGasList getAtmosphere() {
         return world.provider instanceof WorldGasProvider provider ? provider.getAtmosphericGasses() : IGasList.EMPTY;
     }
@@ -151,7 +157,8 @@ public class GasManager {
     public void tick() {
         ChunkProviderServer server = (ChunkProviderServer) world.getChunkProvider();
 
-        outer: for (Chunk chunk : server.loadedChunks) {
+        outer:
+        for (Chunk chunk : server.loadedChunks) {
             int hash = Fnv1a32.initialState();
             hash = Fnv1a32.hashStep(hash, chunk.xPosition);
             hash = Fnv1a32.hashStep(hash, chunk.zPosition);
@@ -192,6 +199,7 @@ public class GasManager {
     }
 
     private boolean isPresent(Chunk chunk, int dx, int dz) {
-        return world.getChunkProvider().chunkExists(chunk.xPosition + dx, chunk.zPosition + dz);
+        return world.getChunkProvider()
+            .chunkExists(chunk.xPosition + dx, chunk.zPosition + dz);
     }
 }

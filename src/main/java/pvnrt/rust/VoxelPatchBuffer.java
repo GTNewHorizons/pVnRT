@@ -7,7 +7,6 @@ import com.gtnewhorizon.gtnhlib.util.ObjectPooler;
 import gnu.trove.procedure.TIntObjectProcedure;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import pvnrt.core.data.PrimitiveBuffer;
-import pvnrt.gas.GasRegistry;
 import pvnrt.rust.VoxelPatchBuffer.VoxelPatchView;
 
 public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
@@ -15,6 +14,10 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
     private final ObjectPooler<VoxelPatchView> views = new ObjectPooler<>(() -> new VoxelPatchView(true));
 
     private final IntArrayList data = new IntArrayList();
+
+    public void addPatch(int x, int y, int z, boolean isAtmosphere, int occlusionMask, float volume) {
+        addPatch(x, y, z, isAtmosphere, occlusionMask, Math.max(0, Math.min(15, (int) (volume * 15))));
+    }
 
     public void addPatch(int x, int y, int z, boolean isAtmosphere, int occlusionMask, int volume) {
         data.add(
@@ -138,7 +141,7 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
         }
     }
 
-    public class VoxelPatchView implements AutoCloseable {
+    public class VoxelPatchView implements AutoCloseable, VoxelLike {
 
         private final boolean pooled;
 
@@ -154,6 +157,54 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
             if (pooled) views.releaseInstance(this);
         }
 
-        // TODO: add the methods whenever I need them
+        @Override
+        public int getGasPointer() {
+            return data.getInt(index) & GAS_POINTER_MASK;
+        }
+
+        @Override
+        public void setGasPointer(int pointer) {
+            data.set(index, data.getInt(index) & ~GAS_POINTER_MASK | (pointer & GAS_POINTER_MASK));
+        }
+
+        @Override
+        public boolean hasGasPointer() {
+            return (data.getInt(index) & GAS_POINTER_PRESENCE) != 0;
+        }
+
+        @Override
+        public void setHasGasPointer(boolean hasPointer) {
+            data.set(index, data.getInt(index) & ~GAS_POINTER_PRESENCE | (hasPointer ? GAS_POINTER_PRESENCE : 0));
+        }
+
+        @Override
+        public boolean isAtmosphere() {
+            return (data.getInt(index) & IS_ATMOSPHERE) != 0;
+        }
+
+        @Override
+        public void setIsAtmosphere(boolean isAtmosphere) {
+            data.set(index, data.getInt(index) & ~IS_ATMOSPHERE | (isAtmosphere ? IS_ATMOSPHERE : 0));
+        }
+
+        @Override
+        public int getOcclusionMask() {
+            return (data.getInt(index) & OCCLUSION_MASK_MASK) >> OCCLUSION_SHIFT;
+        }
+
+        @Override
+        public void setOcclusionMask(int mask) {
+            data.set(index, data.getInt(index) & ~OCCLUSION_MASK_MASK | ((mask << OCCLUSION_SHIFT) & OCCLUSION_MASK_MASK));
+        }
+
+        @Override
+        public int getPackedVolume() {
+            return (data.getInt(index) & VOLUME_MASK) >> VOLUME_SHIFT;
+        }
+
+        @Override
+        public void setPackedVolume(int volume) {
+            data.set(index, data.getInt(index) & ~VOLUME_MASK | ((volume << VOLUME_SHIFT) & VOLUME_MASK));
+        }
     }
 }
