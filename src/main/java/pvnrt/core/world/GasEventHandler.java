@@ -20,6 +20,12 @@ public class GasEventHandler {
     @SubscribeEvent
     public static void onWorldUnload(WorldEvent.Unload event) {
         if (!event.world.isRemote) {
+            var manager = GasManager.getGasManager(event.world);
+
+            if (manager != null) {
+                manager.close();
+            }
+
             ((WorldExt) event.world).pvnrt$setGasManager(null);
         }
     }

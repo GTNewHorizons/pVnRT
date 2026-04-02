@@ -1,5 +1,5 @@
 use crate::gas::{
-    FixedGasList, GasData, GasList, GasListBuilder, GasWorldDaemon, Voxel, VoxelPatch,
+    FixedGasList, GasData, GasList, GasListBuilder, GasWorldDaemon, IGasList, Voxel, VoxelPatch,
 };
 
 extern crate test;
@@ -55,53 +55,58 @@ fn test_packing() {
 
 #[test]
 fn test_simple() {
-    let world = GasWorldDaemon::new(
+    let mut world = GasWorldDaemon::new(
         GASSES.iter().cloned().collect(),
         FixedGasList::new(atmosphere()),
     );
 
-    world.add_ebs(0, 0, 0);
+    let ebs = world.add_ebs(0, 0, 0);
+    let ebs2 = world.add_ebs(0, 1, 0);
     world.patch_ebs(
-        0,
-        0,
-        0,
-        &[
-            VoxelPatch::new_with_values(0, 0, 0, false, 0, 15),
-            VoxelPatch::new_with_values(0, 1, 0, true, 0, 15),
-        ],
+        ebs,
+        &[VoxelPatch::new_with_values(0, 15, 0, false, 0, 15)],
+        None,
+    );
+    world.patch_ebs(
+        ebs2,
+        &[VoxelPatch::new_with_values(0, 0, 0, true, 0, 15)],
         None,
     );
 
-    dbg!(&world.get_gasses(0, 0, 0));
+    dbg!(&world.get_gasses(0, 15, 0));
 
-    world.tick_ebs(0, 0, 0, None);
+    world.tick_ebs(ebs, None);
+    world.tick_ebs(ebs2, None);
 
-    dbg!(&world.get_gasses(0, 0, 0));
+    dbg!(&world.get_gasses(0, 16, 0).to_gas_list().to_buffer());
 
     world.free();
+
+    panic!();
 }
 
 #[bench]
 fn test_perf(bencher: &mut Bencher) {
-    let world = GasWorldDaemon::new(
+    let mut world = GasWorldDaemon::new(
         GASSES.iter().cloned().collect(),
         FixedGasList::new(atmosphere()),
     );
 
-    world.add_ebs(0, 0, 0);
+    let ebs = world.add_ebs(0, 0, 0);
+    let ebs2 = world.add_ebs(0, 1, 0);
     world.patch_ebs(
-        0,
-        0,
-        0,
-        &[
-            VoxelPatch::new_with_values(0, 0, 0, false, 0, 15),
-            VoxelPatch::new_with_values(0, 1, 0, true, 0, 15),
-        ],
+        ebs,
+        &[VoxelPatch::new_with_values(0, 15, 0, false, 0, 15)],
+        None,
+    );
+    world.patch_ebs(
+        ebs2,
+        &[VoxelPatch::new_with_values(0, 0, 0, true, 0, 15)],
         None,
     );
 
     bencher.iter(|| {
-        world.tick_ebs(0, 0, 0, None);
+        world.tick_ebs(ebs, None);
     });
 
     world.free();

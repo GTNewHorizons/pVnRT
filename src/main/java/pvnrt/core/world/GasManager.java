@@ -16,7 +16,7 @@ import pvnrt.gas.MutableGasList;
 import pvnrt.gas.WorldGasProvider;
 import pvnrt.rust.NativeGasSimulator;
 
-public class GasManager {
+public class GasManager implements AutoCloseable {
 
     private static final int TICK_RATE = 20;
 
@@ -37,6 +37,11 @@ public class GasManager {
 
     public NativeGasSimulator getSimulator() {
         return simulator;
+    }
+
+    @Override
+    public void close() {
+        simulator.close();
     }
 
     public String getVoxelStatus(int x, int y, int z) {
@@ -114,7 +119,7 @@ public class GasManager {
             return "missing tracker";
         }
 
-        tracker.populate();
+        tracker.populate(x & 0xF, y & 0xF, z & 0xF);
 
         return "populated";
     }
@@ -182,6 +187,7 @@ public class GasManager {
                 if (tracker == null) {
                     tracker = new EBSGasTracker(world, chunk.xPosition, ebs.getYLocation() >> 4, chunk.zPosition);
                     ((EBSExt) ebs).pvnrt$setGasTracker(tracker);
+                    tracker.handle = getSimulator().addEBS(chunk.xPosition, ebs.getYLocation() >> 4, chunk.zPosition);
                 }
 
                 tracker.tick();

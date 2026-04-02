@@ -1,6 +1,7 @@
 package pvnrt.rust;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Paths;
 
 import pvnrt.gas.FixedGasList;
@@ -20,7 +21,7 @@ public class NativeGasSimulator implements AutoCloseable {
     }
 
     public static void init() {
-        System.load(Paths.get("..", "..", "gas-sim", "target", "debug", "libgas_sim.so").toAbsolutePath().normalize().toString());
+        System.load(Paths.get("..", "..", "gas-sim", "target", "release", "libgas_sim.so").toAbsolutePath().normalize().toString());
     }
 
     @Override
@@ -31,24 +32,24 @@ public class NativeGasSimulator implements AutoCloseable {
         }
     }
 
-    public void addEBS(int x, int y, int z) {
-        add_ebs(daemon, x, y, z);
+    public long addEBS(int x, int y, int z) {
+        return add_ebs(daemon, x, y, z);
     }
 
-    public void patchEBS(int x, int y, int z, VoxelPatchBuffer patches, GradientBuffer gradients) {
-        byte[] gradientData = patch_ebs(daemon, x, y, z, patches.toDirectBuffer(), gradients != null);
+    public void patchEBS(long ebs, VoxelPatchBuffer patches, GradientBuffer gradients) {
+        byte[] gradientData = patch_ebs(daemon, ebs, patches.toDirectBuffer(), gradients != null);
 
         if (gradients == null) return;
 
-        gradients.fromBuffer(ByteBuffer.wrap(gradientData));
+        gradients.fromBuffer(ByteBuffer.wrap(gradientData).order(ByteOrder.nativeOrder()));
     }
 
-    public void tickEBS(int x, int y, int z, GradientBuffer gradients) {
-        byte[] gradientData = tick_ebs(daemon, x, y, z, gradients != null);
+    public void tickEBS(long ebs, GradientBuffer gradients) {
+        byte[] gradientData = tick_ebs(daemon, ebs, gradients != null);
 
         if (gradients == null) return;
 
-        gradients.fromBuffer(ByteBuffer.wrap(gradientData));
+        gradients.fromBuffer(ByteBuffer.wrap(gradientData).order(ByteOrder.nativeOrder()));
     }
 
     public String getVoxelStatus(int x, int y, int z) {
@@ -62,7 +63,7 @@ public class NativeGasSimulator implements AutoCloseable {
 
         GasStackBuffer buffer = new GasStackBuffer();
 
-        buffer.fromBuffer(ByteBuffer.wrap(gasData));
+        buffer.fromBuffer(ByteBuffer.wrap(gasData).order(ByteOrder.nativeOrder()));
 
         return buffer.toGasList();
     }
@@ -81,9 +82,9 @@ public class NativeGasSimulator implements AutoCloseable {
 
     private static native long init(ByteBuffer gasInfo, ByteBuffer atmoBuffer);
     private static native void free(long world);
-    private static native void add_ebs(long world, int x, int y, int z);
-    private static native byte[] patch_ebs(long world, int x, int y, int z, ByteBuffer patches, boolean trackGradients);
-    private static native byte[] tick_ebs(long world, int x, int y, int z, boolean trackGradients);
+    private static native long add_ebs(long world, int x, int y, int z);
+    private static native byte[] patch_ebs(long world, long ebs, ByteBuffer patches, boolean trackGradients);
+    private static native byte[] tick_ebs(long world, long ebs, boolean trackGradients);
     private static native String get_voxel_status(long world, int x, int y, int z);
     private static native byte[] get_voxel_contents(long world, int x, int y, int z);
     private static native void add_gas(long world, int x, int y, int z, ByteBuffer gas);

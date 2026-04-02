@@ -170,6 +170,17 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
         }
     }
 
+    let debug_fields: Vec<_> = def.fields.iter().map(|field| {
+        let field_name = &field.name;
+        let getter = format_ident!("get_{}", field_name);
+        let name_str = field_name.to_string();
+        quote! {
+            .field(#name_str, &self.#getter())
+        }
+    }).collect();
+
+    let name_str = name.to_string();
+
     quote! {
         #(#attrs)*
         #[derive(Clone, Copy, Default)]
@@ -188,6 +199,14 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
             }
 
             #(#methods)*
+        }
+
+        impl ::std::fmt::Debug for #name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.debug_struct(#name_str)
+                    #(#debug_fields)*
+                    .finish()
+            }
         }
     }
 }

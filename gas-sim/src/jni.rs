@@ -1,13 +1,16 @@
 use jni::{
     JNIEnv,
-    objects::{JByteBuffer, JObject, JPrimitiveArray, JString},
+    objects::{JByteBuffer, JClass, JObject, JPrimitiveArray, JString},
     sys::jsize,
 };
 use jni_export::jni_export;
 
-use crate::gas::{
-    FixedGasList, GasData, GasDataInBuffer, GasList, GasWorldDaemon, GradientBuffer, IGasList,
-    Voxel, VoxelPatch, mix,
+use crate::{
+    gas::{
+        FixedGasList, GasData, GasDataInBuffer, GasList, GasWorldDaemon, GradientBuffer, IGasList,
+        Voxel, VoxelPatch, mix,
+    },
+    sparse_set::Handle,
 };
 
 pub unsafe fn from_byte_buffer<'a, T>(env: &JNIEnv, buffer: &JByteBuffer<'a>) -> &'a [T] {
@@ -43,7 +46,7 @@ pub unsafe fn slice_to_byte_array<'local, T: Sized>(
         .expect("array to be constructed");
 
     env.set_byte_array_region(&array, 0, slice)
-        .expect("gradients should upload");
+        .expect("data should upload");
 
     array
 }
@@ -51,7 +54,7 @@ pub unsafe fn slice_to_byte_array<'local, T: Sized>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn init(
     env: JNIEnv,
-    _this: JObject,
+    _this: JClass,
     gas_info: JByteBuffer<'_>,
     atmosphere_buffer: JByteBuffer<'_>,
 ) -> GasWorldDaemon {
@@ -79,23 +82,28 @@ pub unsafe fn init(
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
-pub unsafe fn free(env: JNIEnv, _this: JObject, world: GasWorldDaemon) {
+pub unsafe fn free(env: JNIEnv, _this: JClass, world: GasWorldDaemon) {
     world.free();
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
-pub unsafe fn add_ebs(env: JNIEnv, _this: JObject, world: GasWorldDaemon, x: i32, y: i32, z: i32) {
-    world.add_ebs(x, y, z);
+pub unsafe fn add_ebs(
+    env: JNIEnv,
+    _this: JClass,
+    mut world: GasWorldDaemon,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> u64 {
+    world.add_ebs(x, y, z).raw()
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn patch_ebs<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
+    _this: JClass,
     world: GasWorldDaemon,
-    x: i32,
-    y: i32,
-    z: i32,
+    ebs: u64,
     patches: JByteBuffer<'_>,
     track_gradients: bool,
 ) -> JPrimitiveArray<'local, i8> {
@@ -104,11 +112,11 @@ pub unsafe fn patch_ebs<'local>(
     if track_gradients {
         let mut gradients = GradientBuffer::new();
 
-        world.patch_ebs(x, y, z, patches, Some(&mut gradients));
+        world.patch_ebs(Handle::from_raw(ebs), patches, Some(&mut gradients));
 
         gradients.as_byte_array(&env)
     } else {
-        world.patch_ebs(x, y, z, patches, None);
+        world.patch_ebs(Handle::from_raw(ebs), patches, None);
 
         JPrimitiveArray::default()
     }
@@ -117,21 +125,19 @@ pub unsafe fn patch_ebs<'local>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn tick_ebs<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
-    world: GasWorldDaemon,
-    x: i32,
-    y: i32,
-    z: i32,
+    _this: JClass,
+    mut world: GasWorldDaemon,
+    ebs: u64,
     track_gradients: bool,
 ) -> JPrimitiveArray<'local, i8> {
     if track_gradients {
         let mut gradients = GradientBuffer::new();
 
-        world.tick_ebs(x, y, z, Some(&mut gradients));
+        world.tick_ebs(Handle::from_raw(ebs), Some(&mut gradients));
 
         gradients.as_byte_array(&env)
     } else {
-        world.tick_ebs(x, y, z, None);
+        world.tick_ebs(Handle::from_raw(ebs), None);
 
         JPrimitiveArray::default()
     }
@@ -140,7 +146,7 @@ pub unsafe fn tick_ebs<'local>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn get_voxel_status<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
+    _this: JClass,
     world: GasWorldDaemon,
     x: i32,
     y: i32,
@@ -155,13 +161,15 @@ pub unsafe fn get_voxel_status<'local>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn get_voxel_contents<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
+    _this: JClass,
     world: GasWorldDaemon,
     x: i32,
     y: i32,
     z: i32,
 ) -> JPrimitiveArray<'local, i8> {
+    dbg!(&world.get_gasses(x, y, z));
     let gasses = world.get_gasses(x, y, z).to_gas_list();
+    dbg!(&gasses);
 
     unsafe { slice_to_byte_array(&env, &gasses.to_buffer()[..]) }
 }
@@ -169,7 +177,7 @@ pub unsafe fn get_voxel_contents<'local>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn add_gas<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
+    _this: JClass,
     world: GasWorldDaemon,
     x: i32,
     y: i32,
@@ -186,7 +194,7 @@ pub unsafe fn add_gas<'local>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn get_voxel<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
+    _this: JClass,
     world: GasWorldDaemon,
     x: i32,
     y: i32,
@@ -198,7 +206,7 @@ pub unsafe fn get_voxel<'local>(
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn mix_gas<'local>(
     env: JNIEnv<'local>,
-    _this: JObject,
+    _this: JClass,
     world: GasWorldDaemon,
     x1: i32,
     y1: i32,
@@ -209,11 +217,21 @@ pub unsafe fn mix_gas<'local>(
     pressure_bias: f32,
     check_valve: bool,
 ) -> f32 {
-    let va = world.get_voxel(x1, y1, z1);
-    let vb = world.get_voxel(x2, y2, z2);
+    let (ta, va) = match world.get_tracker_and_voxel(x1, y1, z1) {
+        Some(t) => t,
+        None => {
+            return 0f32;
+        }
+    };
+    let (tb, vb) = match world.get_tracker_and_voxel(x2, y2, z2) {
+        Some(t) => t,
+        None => {
+            return 0f32;
+        }
+    };
 
-    let mut a = world.get_gasses(x1, y1, z1);
-    let mut b = world.get_gasses(x2, y2, z2);
+    let mut a = world.get_gasses_fast(unsafe { &mut *ta }, va);
+    let mut b = world.get_gasses_fast(unsafe { &mut *tb }, vb);
 
     mix(
         &mut a,

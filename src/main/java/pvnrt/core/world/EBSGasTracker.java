@@ -1,10 +1,6 @@
 package pvnrt.core.world;
 
-import java.nio.ByteBuffer;
-import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Iterator;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
@@ -20,16 +16,9 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 
 import com.gtnewhorizon.gtnhlib.util.CoordinatePacker;
-import gnu.trove.procedure.TIntObjectProcedure;
 import pvnrt.block.GasAwareBlock;
 import pvnrt.core.data.BooleanArray3D;
 import pvnrt.core.data.ByteArray3D;
-import pvnrt.core.data.PrimitiveBuffer;
-import pvnrt.core.data.SimpleSparseSet;
-import pvnrt.gas.GasList;
-import pvnrt.gas.IGasList;
-import pvnrt.gas.MutableGasList;
-import pvnrt.gas.WorldGasProvider;
 import pvnrt.gradient.GradientBuffer;
 import pvnrt.gradient.GradientTracker;
 import pvnrt.gradient.GradientUpdate;
@@ -51,6 +40,8 @@ public class EBSGasTracker implements Cloneable {
     private final HashSet<EntityPlayerMP> watchingPlayers = new HashSet<>();
 
     private boolean populated = false;
+
+    public long handle;
 
     public EBSGasTracker(World world, int ebsX, int ebsY, int ebsZ) {
         this.world = world;
@@ -119,7 +110,7 @@ public class EBSGasTracker implements Cloneable {
 
             updates.clear();
 
-            GasManager.getGasManager(world).getSimulator().patchEBS(ebsX, ebsY, ebsZ, patches, gradients);
+            GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, gradients);
 
             if (gradients != null) {
                 for (var player : watchingPlayers) {
@@ -138,7 +129,7 @@ public class EBSGasTracker implements Cloneable {
             }
         }
 
-        GasManager.getGasManager(world).getSimulator().tickEBS(ebsX, ebsY, ebsZ, gradients);
+        GasManager.getGasManager(world).getSimulator().tickEBS(handle, gradients);
 
         if (gradients != null) {
             for (var player : watchingPlayers) {
@@ -182,7 +173,21 @@ public class EBSGasTracker implements Cloneable {
             }
         }
 
-        GasManager.getGasManager(world).getSimulator().patchEBS(ebsX, ebsY, ebsZ, patches, null);
+        GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, null);
+    }
+
+    public void populate(int x, int y, int z) {
+        Chunk chunk = world.getChunkFromChunkCoords(ebsX, ebsZ);
+
+        final int Y = this.ebsY * 16;
+
+        HeightMap heightMap = (x2, z2) -> chunk.getPrecipitationHeight(x2, z2) - Y;
+
+        VoxelPatchBuffer patches = new VoxelPatchBuffer();
+
+        populate(patches, heightMap, x, y, z, true, null);
+
+        GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, null);
     }
 
     public void populate(VoxelPatchBuffer patches, HeightMap heightMap, int x, int y, int z, boolean incremental, @Nullable ByteArray3D occlusionCache) {
@@ -210,7 +215,7 @@ public class EBSGasTracker implements Cloneable {
             return;
         }
 
-        boolean isAtmosphere = heightMap.getHeight(x, z) < y - RANGE && !isAdjacentToInteresting(x, y, z, occlusionCache);
+        boolean isAtmosphere = y > heightMap.getHeight(x, z) + RANGE && !isAdjacentToInteresting(x, y, z, occlusionCache);
 
         patches.addPatch(x, y, z, isAtmosphere, occlusion, getVolume(world, eX + x, eY + y, eZ + z));
     }

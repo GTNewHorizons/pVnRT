@@ -1,6 +1,13 @@
-use std::{fmt::Debug, marker::PhantomData, ops::Deref};
+use std::{
+    fmt::Debug,
+    marker::PhantomData,
+    ops::Deref,
+    pin::Pin,
+    ptr::{null, null_mut},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[repr(transparent)]
 pub struct Handle(u64);
 
 const fn mask(n: u64) -> u64 {
@@ -10,6 +17,14 @@ const fn mask(n: u64) -> u64 {
 impl Handle {
     pub fn new(id: u64, generation: u16) -> Self {
         Handle(((id & mask(48)) << 16) | (generation as u64 & mask(16)))
+    }
+
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub fn from_raw(raw: u64) -> Self {
+        Self(raw)
     }
 
     pub fn id(&self) -> u64 {
@@ -218,5 +233,15 @@ impl<T> SparseSet<T> {
 
     pub fn is_empty(&self) -> bool {
         self.data.iter().all(Option::is_none)
+    }
+}
+
+impl<T> SparseSet<Pin<Box<T>>> {
+    pub fn get_pointer(&self, handle: Handle) -> Option<*const T> {
+        Some(&**self.get(handle)?)
+    }
+
+    pub fn get_pointer_mut(&mut self, handle: Handle) -> Option<*mut T> {
+        Some(self.get_pointer(handle)?.cast_mut())
     }
 }

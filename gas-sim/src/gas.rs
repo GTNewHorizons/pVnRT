@@ -15,7 +15,16 @@ use jni_export::bit_struct;
 use num::Num;
 use smallvec::SmallVec;
 
-use crate::simple_sparse_set::SimpleSparseSet;
+use crate::{
+    array_3d::{Array3D, OffsetArray3D},
+    simple_sparse_set::SimpleSparseSet,
+    sparse_set::{Handle, SparseSet, TypedHandle},
+};
+
+/// Voxel world coordinates (may be any value).
+type WC = i32;
+/// Voxel EBS coordinates (may be 0..=15).
+type EC = u32;
 
 const FULLY_OCCLUDED: u32 = 0b11_1111;
 
@@ -54,19 +63,6 @@ impl Voxel {
     }
 }
 
-impl Debug for Voxel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_fmt(format_args!(
-            "VoxelView{{is atmosphere={}, has gas={}, gas pointer={}, occlusion={}, volume={}m^3}}",
-            self.get_is_atmosphere(),
-            self.get_has_gas_pointer(),
-            self.get_gas_pointer(),
-            self.get_occlusion_mask(),
-            self.get_volume(),
-        ))
-    }
-}
-
 impl Display for Voxel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         Debug::fmt(&self, f)
@@ -74,6 +70,7 @@ impl Display for Voxel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
 pub struct GasId(pub u32);
 
 impl From<u32> for GasId {
@@ -156,6 +153,7 @@ impl GasList {
         let energy = f32::from_bits(buffer[0]);
 
         let buffer = unsafe { transmute_slice::<_, GasStack>(&buffer[1..]) };
+        dbg!(&buffer);
 
         Self {
             contents: buffer.iter().cloned().collect(),
@@ -169,24 +167,27 @@ impl GasList {
         out.push(f32::to_bits(self.energy));
 
         for stack in self.contents.iter() {
-            unsafe {
-                out.extend_from_slice(&transmute::<_, [u32; 2]>(stack));
-            }
+            out.push(stack.gas.0);
+            out.push(f32::to_bits(stack.amount));
         }
 
+        dbg!(&out);
         out
     }
 }
 
 impl IGasList for GasList {
+    #[inline]
     fn total_amount(&self) -> f32 {
         self.contents.iter().map(|s| s.amount).sum()
     }
 
+    #[inline]
     fn get_energy(&self) -> f32 {
         self.energy
     }
 
+    #[inline]
     fn add(&mut self, gas: GasId, amount: f32, energy: f32) {
         self.energy += energy;
         for stack in &mut self.contents {
@@ -245,10 +246,12 @@ impl IGasList for GasList {
         self.clone()
     }
 
+    #[inline]
     fn get_contents(&self) -> &[GasStack] {
         &self.contents
     }
 
+    #[inline]
     fn extract(&mut self, index: usize, amount: f32, energy: f32) {
         self.contents[index].amount -= amount;
         self.energy -= energy;
@@ -289,6 +292,7 @@ impl<'a> GasListBuilder<'a> {
 
 /// Computes total moles and total heat capacity (J/K) for a slice of gas stacks.
 /// Heat capacity uses Cp_total = Σ(n_i · SHC_i · M_i), matching GasList.mix.
+#[inline]
 fn gas_mols_and_heat_cap(gasses: &[GasStack], gas_data: &[GasData]) -> (f32, f32) {
     let mut mols = 0.0f32;
     let mut heat_cap = 0.0f32;
@@ -420,15 +424,18 @@ impl FixedGasList {
 }
 
 impl IGasList for FixedGasList {
+    #[inline]
     fn total_amount(&self) -> f32 {
         self.base.total_amount()
     }
 
+    #[inline]
     fn get_energy(&self) -> f32 {
         self.base.energy
     }
 
     /// No-op: the reservoir composition never changes.
+    #[inline]
     fn add(&mut self, _gas: GasId, _amount: f32, _energy: f32) {}
 
     /// No-op: the reservoir cannot be emptied.
@@ -460,10 +467,12 @@ impl IGasList for FixedGasList {
         self.base.clone()
     }
 
+    #[inline]
     fn get_contents(&self) -> &[GasStack] {
         self.base.get_contents()
     }
 
+    #[inline]
     fn extract(&mut self, _index: usize, _amount: f32, _energy: f32) {}
 }
 
@@ -517,6 +526,7 @@ impl Debug for GasBuffer {
 }
 
 impl IGasList for GasBuffer {
+    #[inline]
     fn total_amount(&self) -> f32 {
         match self {
             GasBuffer::Empty(_) => 0f32,
@@ -525,6 +535,7 @@ impl IGasList for GasBuffer {
         }
     }
 
+    #[inline]
     fn get_energy(&self) -> f32 {
         match self {
             GasBuffer::Empty(_) => 0f32,
@@ -533,6 +544,7 @@ impl IGasList for GasBuffer {
         }
     }
 
+    #[inline]
     fn add(&mut self, gas: GasId, amount: f32, energy: f32) {
         match self {
             GasBuffer::Empty(_) => {}
@@ -575,6 +587,7 @@ impl IGasList for GasBuffer {
         }
     }
 
+    #[inline]
     fn get_contents(&self) -> &[GasStack] {
         match self {
             GasBuffer::Empty(l) => l.get_contents(),
@@ -583,6 +596,7 @@ impl IGasList for GasBuffer {
         }
     }
 
+    #[inline]
     fn extract(&mut self, index: usize, amount: f32, energy: f32) {
         match self {
             GasBuffer::Empty(_) => {}
@@ -644,93 +658,112 @@ impl Direction {
     }
 }
 
+#[derive(Debug)]
 pub struct EBSGasTracker {
     pub x: i32,
     pub y: i32,
     pub z: i32,
 
-    pub voxels: [Voxel; 16 * 16 * 16],
+    pub neighbours: OffsetArray3D<Option<Handle>, 3, -1>,
+
+    pub voxels: Array3D<Voxel, 16>,
     pub active_voxels: BitSet,
     pub gasses: SimpleSparseSet<GasListPointer>,
 }
 
-impl EBSGasTracker {
-    pub fn get_voxel(&self, x: u32, y: u32, z: u32) -> Voxel {
-        if x >= 16 {
-            panic!("invalid value for x: {x}");
-        }
-        if y >= 16 {
-            panic!("invalid value for y: {y}");
-        }
-        if z >= 16 {
-            panic!("invalid value for z: {z}");
-        }
+type PinnedTracker = Pin<Box<EBSGasTracker>>;
 
-        self.voxels[((z * 16 + y) * 16 + x) as usize]
+impl EBSGasTracker {
+    pub fn new(x: i32, y: i32, z: i32) -> Self {
+        Self {
+            x,
+            y,
+            z,
+            neighbours: OffsetArray3D::new(),
+            voxels: Array3D::new(),
+            active_voxels: BitSet::new(),
+            gasses: SimpleSparseSet::new(),
+        }
+    }
+
+    pub fn get_relative(&self, dx: i32, dy: i32, dz: i32) -> Option<Handle> {
+        Some(
+            *(self
+                .neighbours
+                .get(dx as isize, dy as isize, dz as isize)
+                .as_ref()?),
+        )
+    }
+
+    pub fn get_voxel(&self, x: u32, y: u32, z: u32) -> Voxel {
+        *self.voxels.get(x as usize, y as usize, z as usize)
     }
 
     pub fn set_voxel(&mut self, x: u32, y: u32, z: u32, voxel: Voxel) {
-        if x >= 16 {
-            panic!("invalid value for x: {x}");
-        }
-        if y >= 16 {
-            panic!("invalid value for y: {y}");
-        }
-        if z >= 16 {
-            panic!("invalid value for z: {z}");
-        }
-
-        self.voxels[((z * 16 + y) * 16 + x) as usize] = voxel
+        self.voxels.set(x as usize, y as usize, z as usize, voxel);
     }
 }
 
 pub struct GasWorld {
     pub gasses: Arc<Vec<GasData>>,
     pub atmosphere: Arc<FixedGasList>,
-    pub trackers: HashMap<(i32, i32, i32), Pin<Box<EBSGasTracker>>>,
+    pub tracker_ids: HashMap<(i32, i32, i32), Handle>,
+    pub trackers: SparseSet<PinnedTracker>,
 }
 
 impl GasWorld {
-    pub fn get_voxel(&self, x: i32, y: i32, z: i32) -> Voxel {
-        let (key, lx, ly, lz) = resolve_tracker(x >> 4, y >> 4, z >> 4, x, y, z);
+    #[inline]
+    pub fn get_tracker_and_voxel(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<(*mut EBSGasTracker, Voxel)> {
+        let tracker = self.tracker_ids.get(&(x >> 4, y >> 4, z >> 4))?;
 
-        let tracker = match self.trackers.get(&key) {
-            Some(t) => t,
-            None => {
-                return Voxel::default();
-            }
-        };
+        let tracker = self.trackers.get(*tracker)?;
+        let tracker = &**tracker;
 
-        tracker.get_voxel(lx, ly, lz)
+        let voxel = tracker.get_voxel((x & 0xF) as u32, (y & 0xF) as u32, (z & 0xF) as u32);
+
+        Some(((tracker as *const EBSGasTracker).cast_mut(), voxel))
     }
 
-    pub fn get_gasses(&self, x: i32, y: i32, z: i32) -> GasBuffer {
-        let (key, lx, ly, lz) = resolve_tracker(x >> 4, y >> 4, z >> 4, x, y, z);
+    pub fn get_voxel(&self, x: i32, y: i32, z: i32) -> Voxel {
+        self.tracker_ids
+            .get(&(x >> 4, y >> 4, z >> 4))
+            .and_then(|t| self.trackers.get(*t))
+            .map(|t| t.get_voxel((x & 0xF) as u32, (y & 0xF) as u32, (z & 0xF) as u32))
+            .unwrap_or_default()
+    }
 
-        let tracker = match self.trackers.get(&key) {
-            Some(t) => t,
-            None => {
-                return GasBuffer::Empty(EmptyGasList);
-            }
-        };
-
-        let voxel = tracker.get_voxel(lx, ly, lz);
-
+    #[inline]
+    pub fn get_gasses_fast(&self, tracker: &mut EBSGasTracker, voxel: Voxel) -> GasBuffer {
         if voxel.get_is_atmosphere() {
             GasBuffer::World(self.atmosphere.clone())
         } else if voxel.is_fully_occluded() || !voxel.get_has_gas_pointer() {
             GasBuffer::Empty(EmptyGasList)
         } else {
-            let gasses = &tracker
+            let gasses = tracker
                 .gasses
-                .get(voxel.get_gas_pointer())
-                .expect("gas pointer to be valid")
-                .0;
+                .get_mut(voxel.get_gas_pointer())
+                .expect("gas pointer to be valid");
 
-            let ptr: *const GasList = &**gasses;
+            let ptr: *mut GasList = &mut **(&mut gasses.0);
 
-            GasBuffer::Voxel(ptr.cast_mut())
+            GasBuffer::Voxel(ptr)
         }
+    }
+
+    pub fn get_gasses(&self, x: i32, y: i32, z: i32) -> GasBuffer {
+        let (tracker, voxel) = match self.get_tracker_and_voxel(x, y, z) {
+            Some(x) => x,
+            None => {
+                return GasBuffer::Empty(EmptyGasList);
+            }
+        };
+
+        self.get_gasses_fast(unsafe { &mut *tracker }, voxel)
     }
 }
 
@@ -809,30 +842,35 @@ impl GradientBuffer {
     }
 }
 
-/// Resolves a voxel coordinate that may cross an EBS boundary into a
-/// (tracker key, local x/y/z) pair, matching EBSGasTracker.getRelativeTracker.
-fn resolve_tracker(
-    ebs_x: i32,
-    ebs_y: i32,
-    ebs_z: i32,
-    x: i32,
-    y: i32,
-    z: i32,
-) -> ((i32, i32, i32), u32, u32, u32) {
-    if (0..16).contains(&x) && (0..16).contains(&y) && (0..16).contains(&z) {
-        ((ebs_x, ebs_y, ebs_z), x as u32, y as u32, z as u32)
+/// Gets the voxel (and its tracker) that is adjacent to a voxel within a known EBS
+fn get_relative(
+    trackers: &mut SparseSet<PinnedTracker>,
+    base_ptr: *mut EBSGasTracker,
+    x: EC,
+    y: EC,
+    z: EC,
+    dir: Direction,
+) -> Option<(&mut EBSGasTracker, Voxel)> {
+    let (dx, dy, dz) = dir.offset();
+    let x2 = x as i32 + dx;
+    let y2 = y as i32 + dy;
+    let z2 = z as i32 + dz;
+
+    let ex2 = x2 >> 4;
+    let ey2 = y2 >> 4;
+    let ez2 = z2 >> 4;
+
+    let adjacent = if ex2 == 0 && ey2 == 0 && ez2 == 0 {
+        unsafe { &mut *base_ptr }
     } else {
-        // Arithmetic right shift: negative coords step into the neighbouring EBS.
-        let tx = ebs_x + (x >> 4);
-        let ty = ebs_y + (y >> 4);
-        let tz = ebs_z + (z >> 4);
-        (
-            (tx, ty, tz),
-            (x & 0xF) as u32,
-            (y & 0xF) as u32,
-            (z & 0xF) as u32,
-        )
-    }
+        let relative = unsafe { &*base_ptr }.get_relative(ex2, ey2, ez2)?;
+
+        unsafe { &mut *trackers.get_pointer_mut(relative)? }
+    };
+
+    let secondary = adjacent.get_voxel((x2 & 0xF) as u32, (y2 & 0xF) as u32, (z2 & 0xF) as u32);
+
+    Some((adjacent, secondary))
 }
 
 /// Ejects all gas from `gas` into the open adjacent voxels, distributing it
@@ -841,22 +879,17 @@ fn resolve_tracker(
 /// `gas` must already have been removed from the tracker's gas buffer before
 /// calling this (matching the Java call site).
 pub fn push_gas_out(
-    trackers: &mut HashMap<(i32, i32, i32), Pin<Box<EBSGasTracker>>>,
-    ebs_x: i32,
-    ebs_y: i32,
-    ebs_z: i32,
-    x: u32,
-    y: u32,
-    z: u32,
+    trackers: &mut SparseSet<PinnedTracker>,
+    ebs: *mut EBSGasTracker,
+    x: EC,
+    y: EC,
+    z: EC,
     mut gas: GasList,
     gradients: &mut Option<&mut GradientBuffer>,
 ) {
     // --- Pass 1: find which adjacent voxels can accept gas ---
 
-    let occlusion_mask = match trackers.get(&(ebs_x, ebs_y, ebs_z)) {
-        Some(t) => t.get_voxel(x, y, z).get_occlusion_mask(),
-        None => return,
-    };
+    let occlusion_mask = unsafe { &*ebs }.get_voxel(x, y, z).get_occlusion_mask();
 
     let mut presence: u32 = 0;
 
@@ -865,28 +898,23 @@ pub fn push_gas_out(
             continue;
         }
 
-        let (dx, dy, dz) = dir.offset();
-        let x2 = x as i32 + dx;
-        let y2 = y as i32 + dy;
-        let z2 = z as i32 + dz;
-
-        let (key, lx, ly, lz) = resolve_tracker(ebs_x, ebs_y, ebs_z, x2, y2, z2);
-
-        let secondary = match trackers.get(&key) {
-            Some(t) => t.get_voxel(lx, ly, lz),
-            None => continue,
+        let (_adj_tracker, adj_voxel) = match get_relative(trackers, ebs, x, y, z, dir) {
+            Some(t) => t,
+            None => {
+                continue;
+            }
         };
 
-        if secondary.is_fully_occluded() {
+        if adj_voxel.is_fully_occluded() {
             continue;
         }
 
-        if (secondary.get_occlusion_mask() & dir.opposite().flag()) != 0 {
+        if (adj_voxel.get_occlusion_mask() & dir.opposite().flag()) != 0 {
             continue;
         }
 
         // Only non-atmosphere voxels with an allocated gas list can receive gas.
-        if secondary.get_is_atmosphere() || !secondary.get_has_gas_pointer() {
+        if adj_voxel.get_is_atmosphere() || !adj_voxel.get_has_gas_pointer() {
             continue;
         }
 
@@ -912,21 +940,14 @@ pub fn push_gas_out(
             break;
         }
 
-        let (dx, dy, dz) = dir.offset();
-        let x2 = x as i32 + dx;
-        let y2 = y as i32 + dy;
-        let z2 = z as i32 + dz;
-
-        let (key, lx, ly, lz) = resolve_tracker(ebs_x, ebs_y, ebs_z, x2, y2, z2);
-
-        let tracker = match trackers.get_mut(&key) {
+        let (adj_tracker, adj_voxel) = match get_relative(trackers, ebs, x, y, z, dir) {
             Some(t) => t,
-            None => continue,
+            None => {
+                continue;
+            }
         };
 
-        let ptr = tracker.get_voxel(lx, ly, lz).get_gas_pointer();
-
-        let secondary_gas = match tracker.gasses.get_mut(ptr) {
+        let secondary_gas = match adj_tracker.gasses.get_mut(adj_voxel.get_gas_pointer()) {
             Some(g) => &mut *g.0,
             None => continue,
         };
@@ -959,7 +980,7 @@ bit_struct! {
         z: u32 [8..12],
         is_atmosphere: bool [12],
         occlusion_mask: u32 [13..20],
-        volume: u32 [20..26],
+        volume: u32 [20..24],
     }
 }
 
@@ -1018,7 +1039,8 @@ impl GasWorldDaemon {
         let world = Box::new(GasWorld {
             gasses: Arc::new(gasses),
             atmosphere: Arc::new(atmosphere),
-            trackers: HashMap::new(),
+            tracker_ids: HashMap::new(),
+            trackers: SparseSet::new(),
         });
 
         Self {
@@ -1032,35 +1054,63 @@ impl GasWorldDaemon {
         }
     }
 
-    pub fn add_ebs(&self, x: i32, y: i32, z: i32) {
+    pub fn add_ebs(&mut self, x: i32, y: i32, z: i32) -> Handle {
         unsafe {
-            (*self.world).trackers.insert(
-                (x, y, z),
-                Box::pin(EBSGasTracker {
-                    x,
-                    y,
-                    z,
-                    voxels: [Default::default(); _],
-                    active_voxels: BitSet::new(),
-                    gasses: SimpleSparseSet::new(),
-                }),
-            );
+            let handle = (*self.world)
+                .trackers
+                .insert(Box::pin(EBSGasTracker::new(x, y, z)));
+
+            (*self.world).tracker_ids.insert((x, y, z), handle);
+
+            let tracker = &mut *self.trackers.get_pointer_mut(handle).unwrap();
+
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(neighbour) =
+                            self.tracker_ids.get(&(x + dx, y + dy, z + dz)).cloned()
+                        {
+                            if let Some(adj_tracker) = self.trackers.get_mut(neighbour) {
+                                tracker.neighbours.set(
+                                    dx as isize,
+                                    dy as isize,
+                                    dz as isize,
+                                    Some(neighbour),
+                                );
+
+                                adj_tracker.neighbours.set(
+                                    -dx as isize,
+                                    -dy as isize,
+                                    -dz as isize,
+                                    Some(handle),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            handle
         }
     }
 
     pub fn patch_ebs(
         &self,
-        x: i32,
-        y: i32,
-        z: i32,
+        ebs: Handle,
         patches: &[VoxelPatch],
         mut gradients: Option<&mut GradientBuffer>,
     ) {
+        if patches.len() == 1 {
+            dbg!(&patches);
+        }
+
         let world = unsafe { &mut *self.world };
 
-        let tracker: *mut EBSGasTracker = match world.trackers.get_mut(&(x, y, z)) {
-            Some(x) => &mut **x,
-            None => panic!("Expected {x},{y},{z} to be valid EBSGasTracker"),
+        let tracker: *mut EBSGasTracker = match world.trackers.get_mut(ebs) {
+            Some(t) => &mut **t,
+            None => {
+                panic!("Expected {ebs:?} to be valid EBS handle");
+            }
         };
 
         unsafe {
@@ -1088,9 +1138,7 @@ impl GasWorldDaemon {
 
                     push_gas_out(
                         &mut world.trackers,
-                        x,
-                        y,
-                        z,
+                        tracker,
                         patch.get_x(),
                         patch.get_y(),
                         patch.get_z(),
@@ -1108,18 +1156,14 @@ impl GasWorldDaemon {
         }
     }
 
-    pub fn tick_ebs(
-        &self,
-        ebs_x: i32,
-        ebs_y: i32,
-        ebs_z: i32,
-        mut gradients: Option<&mut GradientBuffer>,
-    ) {
+    pub fn tick_ebs(&mut self, ebs: Handle, mut gradients: Option<&mut GradientBuffer>) {
         let world = unsafe { &mut *self.world };
 
-        let tracker: *mut EBSGasTracker = match world.trackers.get_mut(&(ebs_x, ebs_y, ebs_z)) {
-            Some(x) => &mut **x,
-            None => panic!("Expected {ebs_x},{ebs_y},{ebs_z} to be valid EBSGasTracker"),
+        let tracker: *mut EBSGasTracker = match world.trackers.get_pointer_mut(ebs) {
+            Some(t) => t,
+            None => {
+                panic!("Expected {ebs:?} to be valid EBS handle");
+            }
         };
 
         unsafe {
@@ -1129,6 +1173,8 @@ impl GasWorldDaemon {
                 let z = ((i / 256) % 16) as u32;
 
                 let primary = (*tracker).get_voxel(x, y, z);
+
+                let mut primary_gas = world.get_gasses_fast(&mut *tracker, primary);
 
                 for dir in Direction::VALID {
                     if (primary.get_occlusion_mask() & dir.flag()) != 0 {
@@ -1144,48 +1190,33 @@ impl GasWorldDaemon {
                         Direction::Up | Direction::North | Direction::East => false,
                     };
 
-                    let (dx, dy, dz) = dir.offset();
-                    let x2 = x as i32 + dx;
-                    let y2 = y as i32 + dy;
-                    let z2 = z as i32 + dz;
+                    let (adj_tracker, adj_voxel) =
+                        match get_relative(&mut self.trackers, tracker, x, y, z, dir) {
+                            Some(t) => t,
+                            None => {
+                                continue;
+                            }
+                        };
 
-                    let (key, lx, ly, lz) = resolve_tracker(ebs_x, ebs_y, ebs_z, x2, y2, z2);
-
-                    let secondary_tracker = match world.trackers.get_mut(&key) {
-                        Some(t) => t,
-                        None => continue,
-                    };
-
-                    let secondary = secondary_tracker.get_voxel(lx, ly, lz);
-
-                    if secondary.is_fully_occluded() {
+                    if adj_voxel.is_fully_occluded() {
                         continue;
                     }
 
-                    if (secondary.get_occlusion_mask() & dir.opposite().flag()) != 0 {
+                    if (adj_voxel.get_occlusion_mask() & dir.opposite().flag()) != 0 {
                         continue;
                     }
 
-                    if skippable && !secondary.get_is_atmosphere() {
+                    if skippable && !adj_voxel.get_is_atmosphere() {
                         continue;
                     }
 
-                    let mut primary_gas = world.get_gasses(
-                        ebs_x * 16 + x as i32,
-                        ebs_y * 16 + y as i32,
-                        ebs_z * 16 + z as i32,
-                    );
-                    let mut secondary_gas = world.get_gasses(
-                        key.0 * 16 + lx as i32,
-                        key.1 * 16 + ly as i32,
-                        key.2 * 16 + lz as i32,
-                    );
+                    let mut secondary_gas = world.get_gasses_fast(adj_tracker, adj_voxel);
 
                     let moved = mix(
                         &mut primary_gas,
                         &mut secondary_gas,
                         primary.get_volume(),
-                        secondary.get_volume(),
+                        adj_voxel.get_volume(),
                         0f32,
                         false,
                         &world.gasses,

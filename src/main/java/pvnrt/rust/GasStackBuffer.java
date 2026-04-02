@@ -1,6 +1,7 @@
 package pvnrt.rust;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Iterator;
 import java.util.List;
 
@@ -177,7 +178,7 @@ public class GasStackBuffer implements PrimitiveBuffer<GasStackView> {
         final IntArrayList data = this.data;
         final int size = data.size();
 
-        ByteBuffer buffer = ByteBuffer.allocateDirect(size * 4);
+        ByteBuffer buffer = ByteBuffer.allocateDirect(size * 4).order(ByteOrder.nativeOrder());
 
         for (int i = 0; i < size; i++) {
             buffer.putInt(data.getInt(i));

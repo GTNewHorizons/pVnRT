@@ -1,6 +1,7 @@
 package pvnrt.rust;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Iterator;
 
 import com.gtnewhorizon.gtnhlib.util.ObjectPooler;
@@ -15,18 +16,28 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
 
     private final IntArrayList data = new IntArrayList();
 
+    private static final int IS_ATMOSPHERE = 0x0000_1000;
+    private static final int OCCLUSION_MASK_MASK = 0x000F_E000;
+    private static final int OCCLUSION_SHIFT = 13;
+    private static final int VOLUME_MASK = 0xF0_0000;
+    private static final int VOLUME_SHIFT = 20;
+
     public void addPatch(int x, int y, int z, boolean isAtmosphere, int occlusionMask, float volume) {
         addPatch(x, y, z, isAtmosphere, occlusionMask, Math.max(0, Math.min(15, (int) (volume * 15))));
     }
 
     public void addPatch(int x, int y, int z, boolean isAtmosphere, int occlusionMask, int volume) {
-        data.add(
-            (x & 0xF) |
-            ((y & 0xF) << 4) |
-            ((z & 0xF) << 8) |
-            (isAtmosphere ? 0b1 << 13 : 0) |
-            (occlusionMask & 0b11_1111 << 14) |
-            (volume & 0xF << 21));
+        data.add(0);
+
+        try (var patch = get(data.size() - 1)) {
+            patch.setX(x);
+            patch.setY(y);
+            patch.setZ(z);
+
+            patch.setIsAtmosphere(isAtmosphere);
+            patch.setOcclusionMask(occlusionMask);
+            patch.setPackedVolume(volume);
+        }
     }
 
     @Override
@@ -119,7 +130,8 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
         final IntArrayList data = this.data;
         final int size = data.size();
 
-        ByteBuffer buffer = ByteBuffer.allocateDirect(size * 4);
+        ByteBuffer buffer = ByteBuffer.allocateDirect(size * 4)
+            .order(ByteOrder.nativeOrder());
 
         for (int i = 0; i < size; i++) {
             buffer.putInt(data.getInt(i));
@@ -141,7 +153,7 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
         }
     }
 
-    public class VoxelPatchView implements AutoCloseable, VoxelLike {
+    public class VoxelPatchView implements AutoCloseable {
 
         private final boolean pooled;
 
@@ -157,54 +169,52 @@ public class VoxelPatchBuffer implements PrimitiveBuffer<VoxelPatchView> {
             if (pooled) views.releaseInstance(this);
         }
 
-        @Override
-        public int getGasPointer() {
-            return data.getInt(index) & GAS_POINTER_MASK;
+        public int getX() {
+            return data.getInt(index) & 0xF;
         }
 
-        @Override
-        public void setGasPointer(int pointer) {
-            data.set(index, data.getInt(index) & ~GAS_POINTER_MASK | (pointer & GAS_POINTER_MASK));
+        public int getY() {
+            return (data.getInt(index) >> 4) & 0xF;
         }
 
-        @Override
-        public boolean hasGasPointer() {
-            return (data.getInt(index) & GAS_POINTER_PRESENCE) != 0;
+        public int getZ() {
+            return (data.getInt(index) >> 8) & 0xF;
         }
 
-        @Override
-        public void setHasGasPointer(boolean hasPointer) {
-            data.set(index, data.getInt(index) & ~GAS_POINTER_PRESENCE | (hasPointer ? GAS_POINTER_PRESENCE : 0));
+        public void setX(int x) {
+            data.set(index, data.getInt(index) & ~0xF | (x & 0xF));
         }
 
-        @Override
+        public void setY(int y) {
+            data.set(index, data.getInt(index) & ~0xF0 | ((y & 0xF) << 4));
+        }
+
+        public void setZ(int z) {
+            data.set(index, data.getInt(index) & ~0xF00 | ((z & 0xF) << 8));
+        }
+
         public boolean isAtmosphere() {
             return (data.getInt(index) & IS_ATMOSPHERE) != 0;
         }
 
-        @Override
         public void setIsAtmosphere(boolean isAtmosphere) {
             data.set(index, data.getInt(index) & ~IS_ATMOSPHERE | (isAtmosphere ? IS_ATMOSPHERE : 0));
         }
 
-        @Override
         public int getOcclusionMask() {
             return (data.getInt(index) & OCCLUSION_MASK_MASK) >> OCCLUSION_SHIFT;
         }
 
-        @Override
         public void setOcclusionMask(int mask) {
-            data.set(index, data.getInt(index) & ~OCCLUSION_MASK_MASK | ((mask << OCCLUSION_SHIFT) & OCCLUSION_MASK_MASK));
+            data.set(index, data.getInt(index) & ~OCCLUSION_MASK_MASK | ((mask & 0x7F) << OCCLUSION_SHIFT));
         }
 
-        @Override
         public int getPackedVolume() {
             return (data.getInt(index) & VOLUME_MASK) >> VOLUME_SHIFT;
         }
 
-        @Override
         public void setPackedVolume(int volume) {
-            data.set(index, data.getInt(index) & ~VOLUME_MASK | ((volume << VOLUME_SHIFT) & VOLUME_MASK));
+            data.set(index, data.getInt(index) & ~VOLUME_MASK | ((volume & 0x3F) << VOLUME_SHIFT));
         }
     }
 }
