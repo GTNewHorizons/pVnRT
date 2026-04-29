@@ -4,7 +4,7 @@
 #![feature(test)]
 #![feature(generic_const_exprs)]
 #![feature(box_as_ptr)]
-#![feature(portable_simd)]
+#![feature(buf_read_has_data_left)]
 
 mod array_3d;
 mod gas;

@@ -1,6 +1,6 @@
 use jni::{
     JNIEnv,
-    objects::{JByteBuffer, JClass, JObject, JPrimitiveArray, JString},
+    objects::{JByteBuffer, JClass, JPrimitiveArray, JString},
     sys::jsize,
 };
 use jni_export::jni_export;
@@ -75,20 +75,19 @@ pub unsafe fn init(
 
     let atmosphere = unsafe { from_byte_buffer::<u32>(&env, &atmosphere_buffer) };
 
-    GasWorldDaemon::new(
-        gasses,
-        FixedGasList::new(unsafe { GasList::from_buffer(atmosphere) }),
-    )
+    let atmosphere = FixedGasList::new(unsafe { GasList::from_buffer(atmosphere) }, &gasses[..]);
+
+    GasWorldDaemon::new(gasses, atmosphere)
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
-pub unsafe fn free(env: JNIEnv, _this: JClass, world: GasWorldDaemon) {
+pub unsafe fn free(_env: JNIEnv, _this: JClass, world: GasWorldDaemon) {
     world.free();
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn add_ebs(
-    env: JNIEnv,
+    _env: JNIEnv,
     _this: JClass,
     mut world: GasWorldDaemon,
     x: i32,
@@ -167,9 +166,7 @@ pub unsafe fn get_voxel_contents<'local>(
     y: i32,
     z: i32,
 ) -> JPrimitiveArray<'local, i8> {
-    dbg!(&world.get_gasses(x, y, z));
     let gasses = world.get_gasses(x, y, z).to_gas_list();
-    dbg!(&gasses);
 
     unsafe { slice_to_byte_array(&env, &gasses.to_buffer()[..]) }
 }
@@ -193,7 +190,7 @@ pub unsafe fn add_gas<'local>(
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn get_voxel<'local>(
-    env: JNIEnv<'local>,
+    _env: JNIEnv<'local>,
     _this: JClass,
     world: GasWorldDaemon,
     x: i32,
@@ -205,7 +202,7 @@ pub unsafe fn get_voxel<'local>(
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn mix_gas<'local>(
-    env: JNIEnv<'local>,
+    _env: JNIEnv<'local>,
     _this: JClass,
     world: GasWorldDaemon,
     x1: i32,

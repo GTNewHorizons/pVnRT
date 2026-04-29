@@ -3,7 +3,6 @@ use std::{
     collections::HashMap,
     fmt::{Debug, Display},
     iter::Empty,
-    mem::transmute,
     ops::{Deref, DerefMut},
     pin::Pin,
     sync::Arc,
@@ -18,7 +17,7 @@ use smallvec::SmallVec;
 use crate::{
     array_3d::{Array3D, OffsetArray3D},
     simple_sparse_set::SimpleSparseSet,
-    sparse_set::{Handle, SparseSet, TypedHandle},
+    sparse_set::{Handle, SparseSet},
 };
 
 /// Voxel world coordinates (may be any value).
@@ -106,8 +105,9 @@ pub struct GasStack {
 /// gas buffers in the simulation are mutable lists; using a trait object here
 /// would only add overhead without enabling new behaviour.
 pub trait IGasList {
-    fn total_amount(&self) -> f32;
+    fn get_total_amount(&self) -> f32;
     fn get_energy(&self) -> f32;
+    fn get_total_heat_capacity(&self, gas_data: &[GasData]) -> f32;
 
     /// Adds `amount` mols of `gas` carrying `energy` joules.
     fn add(&mut self, gas: GasId, amount: f32, energy: f32);
@@ -178,13 +178,24 @@ impl GasList {
 
 impl IGasList for GasList {
     #[inline]
-    fn total_amount(&self) -> f32 {
+    fn get_total_amount(&self) -> f32 {
         self.contents.iter().map(|s| s.amount).sum()
     }
 
     #[inline]
     fn get_energy(&self) -> f32 {
         self.energy
+    }
+
+    #[inline]
+    fn get_total_heat_capacity(&self, gas_data: &[GasData]) -> f32 {
+        let mut heat_cap = 0.0f32;
+        for stack in &self.contents {
+            if let Some(data) = gas_data.get(*stack.gas as usize) {
+                heat_cap += stack.amount * data.specific_heat_capacity * data.molar_weight;
+            }
+        }
+        heat_cap
     }
 
     #[inline]
@@ -202,7 +213,7 @@ impl IGasList for GasList {
     /// Moves all contents into `other`, clearing `self`. Distributes energy
     /// proportionally to mols, matching GasList.ejectAll.
     fn eject_all(&mut self, other: &mut impl IGasList) {
-        let n_total = self.total_amount();
+        let n_total = self.get_total_amount();
         let e_per_mol = if n_total > 0.0 {
             self.energy / n_total
         } else {
@@ -221,7 +232,7 @@ impl IGasList for GasList {
 
     /// Moves `ratio` of each gas stack into `other`, matching GasList.ejectRatio.
     fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) {
-        let n_total = self.total_amount();
+        let n_total = self.get_total_amount();
         let e_per_mol = if n_total > 0.0 {
             self.energy / n_total
         } else {
@@ -290,21 +301,6 @@ impl<'a> GasListBuilder<'a> {
     }
 }
 
-/// Computes total moles and total heat capacity (J/K) for a slice of gas stacks.
-/// Heat capacity uses Cp_total = Σ(n_i · SHC_i · M_i), matching GasList.mix.
-#[inline]
-fn gas_mols_and_heat_cap(gasses: &[GasStack], gas_data: &[GasData]) -> (f32, f32) {
-    let mut mols = 0.0f32;
-    let mut heat_cap = 0.0f32;
-    for stack in gasses {
-        if let Some(data) = gas_data.get(*stack.gas as usize) {
-            mols += stack.amount;
-            heat_cap += stack.amount * data.specific_heat_capacity * data.molar_weight;
-        }
-    }
-    (mols, heat_cap)
-}
-
 /// Exchanges gas between two buffers according to their pressure difference,
 /// matching GasList.mix. Returns the signed moles transferred: positive means
 /// A → B, negative means B → A.
@@ -319,7 +315,7 @@ pub fn mix(
     check_valve: bool,
     gas_data: &[GasData],
 ) -> f32 {
-    if matches!(b, GasBuffer::Empty(_)) {
+    if matches!(a, GasBuffer::Empty(_)) || matches!(b, GasBuffer::Empty(_)) {
         return 0f32;
     }
 
@@ -328,10 +324,12 @@ pub fn mix(
 
     // --- Compute pressure for each side ---
 
-    let (mols_a, heat_cap_a) = gas_mols_and_heat_cap(&a.get_contents(), gas_data);
+    let mols_a = a.get_total_amount();
+    let heat_cap_a = a.get_total_heat_capacity(gas_data);
     let energy_a = a.get_energy();
 
-    let (mols_b, heat_cap_b) = gas_mols_and_heat_cap(b.get_contents(), gas_data);
+    let mols_b = b.get_total_amount();
+    let heat_cap_b = b.get_total_heat_capacity(gas_data);
     let energy_b = b.get_energy();
 
     // T = H / Cp_total; clamp to ≥ 1 K to avoid unphysical negatives.
@@ -340,6 +338,7 @@ pub fn mix(
     } else {
         DEFAULT_TEMPERATURE
     };
+
     let temp_b = if heat_cap_b > 0.0 {
         (energy_b / heat_cap_b).max(1.0)
     } else {
@@ -372,12 +371,16 @@ pub fn mix(
         // --- Flow: A → B ---
         let energy_density_a = if mols_a > 0.0 { energy_a / mols_a } else { 0.0 };
 
-        for i in 0..a.get_contents().len() {
-            let gas = a.get_contents()[i].gas;
-            let amount = a.get_contents()[i].amount * frac;
+        let contents: SmallVec<[_; 4]> = a
+            .get_contents()
+            .iter()
+            .map(|s| (s.gas, s.amount * frac))
+            .collect();
 
-            a.extract(i, amount, energy_density_a * amount);
-            b.add(gas, amount, energy_density_a * amount);
+        for (i, (gas, amount)) in contents.into_iter().enumerate() {
+            let e = energy_density_a * amount;
+            a.extract(i, amount, e);
+            b.add(gas, amount, e);
 
             moved += amount;
         }
@@ -386,12 +389,16 @@ pub fn mix(
 
         let energy_density_b = if mols_b > 0.0 { energy_b / mols_b } else { 0.0 };
 
-        for i in 0..b.get_contents().len() {
-            let gas = b.get_contents()[i].gas;
-            let amount = b.get_contents()[i].amount * frac;
+        let contents: SmallVec<[_; 4]> = b
+            .get_contents()
+            .iter()
+            .map(|s| (s.gas, s.amount * frac))
+            .collect();
 
-            b.extract(i, amount, energy_density_b * amount);
-            a.add(gas, amount, energy_density_b * amount);
+        for (i, (gas, amount)) in contents.into_iter().enumerate() {
+            let e = energy_density_b * amount;
+            b.extract(i, amount, e);
+            a.add(gas, amount, e);
 
             moved -= amount;
         }
@@ -415,23 +422,34 @@ impl Default for GasListPointer {
 #[derive(Debug, Clone)]
 pub struct FixedGasList {
     pub base: GasList,
+    pub total_amount: f32,
+    pub total_heat_capacity: f32,
 }
 
 impl FixedGasList {
-    pub fn new(base: GasList) -> Self {
-        Self { base }
+    pub fn new(base: GasList, gas_data: &[GasData]) -> Self {
+        Self {
+            total_amount: base.get_total_amount(),
+            total_heat_capacity: base.get_total_heat_capacity(gas_data),
+            base,
+        }
     }
 }
 
 impl IGasList for FixedGasList {
     #[inline]
-    fn total_amount(&self) -> f32 {
-        self.base.total_amount()
+    fn get_total_amount(&self) -> f32 {
+        self.total_amount
     }
 
     #[inline]
     fn get_energy(&self) -> f32 {
         self.base.energy
+    }
+
+    #[inline]
+    fn get_total_heat_capacity(&self, _gas_data: &[GasData]) -> f32 {
+        self.total_heat_capacity
     }
 
     /// No-op: the reservoir composition never changes.
@@ -444,7 +462,7 @@ impl IGasList for FixedGasList {
     /// Donates `ratio` of each base stack to `other` without modifying `self`.
     /// Matches FixedGasList.ejectRatio: an infinite source that never depletes.
     fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) {
-        let n_total = self.base.total_amount();
+        let n_total = self.base.get_total_amount();
         let e_per_mol = if n_total > 0.0 {
             self.base.energy / n_total
         } else {
@@ -480,39 +498,53 @@ impl IGasList for FixedGasList {
 pub struct EmptyGasList;
 
 impl IGasList for EmptyGasList {
-    fn total_amount(&self) -> f32 {
+    #[inline]
+    fn get_total_amount(&self) -> f32 {
         0f32
     }
 
+    #[inline]
     fn get_energy(&self) -> f32 {
         0f32
     }
 
+    #[inline]
+    fn get_total_heat_capacity(&self, _gas_data: &[GasData]) -> f32 {
+        0f32
+    }
+
+    #[inline]
     fn add(&mut self, _gas: GasId, _amount: f32, _energy: f32) {}
 
+    #[inline]
     fn eject_all(&mut self, _other: &mut impl IGasList) {}
 
+    #[inline]
     fn eject_ratio(&mut self, _other: &mut impl IGasList, _ratio: f32) {}
 
+    #[inline]
     fn iter(&self) -> impl Iterator<Item = &GasStack> {
         Empty::default()
     }
 
+    #[inline]
     fn to_gas_list(&self) -> GasList {
         GasList::default()
     }
 
+    #[inline]
     fn get_contents(&self) -> &[GasStack] {
         &[]
     }
 
+    #[inline]
     fn extract(&mut self, _index: usize, _amount: f32, _energy: f32) {}
 }
 
 pub enum GasBuffer {
     Empty(EmptyGasList),
     Voxel(*mut GasList),
-    World(Arc<FixedGasList>),
+    World(*const FixedGasList),
 }
 
 impl Debug for GasBuffer {
@@ -527,11 +559,11 @@ impl Debug for GasBuffer {
 
 impl IGasList for GasBuffer {
     #[inline]
-    fn total_amount(&self) -> f32 {
+    fn get_total_amount(&self) -> f32 {
         match self {
             GasBuffer::Empty(_) => 0f32,
-            GasBuffer::Voxel(l) => unsafe { (**l).total_amount() },
-            GasBuffer::World(l) => l.total_amount(),
+            GasBuffer::Voxel(l) => unsafe { (**l).get_total_amount() },
+            GasBuffer::World(l) => unsafe { (**l).get_total_amount() },
         }
     }
 
@@ -540,7 +572,16 @@ impl IGasList for GasBuffer {
         match self {
             GasBuffer::Empty(_) => 0f32,
             GasBuffer::Voxel(l) => unsafe { (**l).get_energy() },
-            GasBuffer::World(l) => l.get_energy(),
+            GasBuffer::World(l) => unsafe { (**l).get_energy() },
+        }
+    }
+
+    #[inline]
+    fn get_total_heat_capacity(&self, gas_data: &[GasData]) -> f32 {
+        match self {
+            GasBuffer::Empty(_) => 0f32,
+            GasBuffer::Voxel(l) => unsafe { (**l).get_total_heat_capacity(gas_data) },
+            GasBuffer::World(l) => unsafe { (**l).get_total_heat_capacity(gas_data) },
         }
     }
 
@@ -575,7 +616,9 @@ impl IGasList for GasBuffer {
             GasBuffer::Voxel(l) => {
                 Box::new(unsafe { (**l).iter() }) as Box<dyn Iterator<Item = &GasStack>>
             }
-            GasBuffer::World(l) => Box::new(l.iter()) as Box<dyn Iterator<Item = &GasStack>>,
+            GasBuffer::World(l) => {
+                Box::new(unsafe { (**l).iter() }) as Box<dyn Iterator<Item = &GasStack>>
+            }
         }
     }
 
@@ -583,7 +626,7 @@ impl IGasList for GasBuffer {
         match self {
             GasBuffer::Empty(l) => l.to_gas_list(),
             GasBuffer::Voxel(l) => unsafe { (**l).to_gas_list() },
-            GasBuffer::World(l) => l.to_gas_list(),
+            GasBuffer::World(l) => unsafe { (**l).to_gas_list() },
         }
     }
 
@@ -592,7 +635,7 @@ impl IGasList for GasBuffer {
         match self {
             GasBuffer::Empty(l) => l.get_contents(),
             GasBuffer::Voxel(l) => unsafe { (**l).get_contents() },
-            GasBuffer::World(l) => l.get_contents(),
+            GasBuffer::World(l) => unsafe { (**l).get_contents() },
         }
     }
 
@@ -706,7 +749,7 @@ impl EBSGasTracker {
 
 pub struct GasWorld {
     pub gasses: Arc<Vec<GasData>>,
-    pub atmosphere: Arc<FixedGasList>,
+    pub atmosphere: Pin<Box<FixedGasList>>,
     pub tracker_ids: HashMap<(i32, i32, i32), Handle>,
     pub trackers: SparseSet<PinnedTracker>,
 }
@@ -740,7 +783,7 @@ impl GasWorld {
     #[inline]
     pub fn get_gasses_fast(&self, tracker: &mut EBSGasTracker, voxel: Voxel) -> GasBuffer {
         if voxel.get_is_atmosphere() {
-            GasBuffer::World(self.atmosphere.clone())
+            GasBuffer::World(&*self.atmosphere)
         } else if voxel.is_fully_occluded() || !voxel.get_has_gas_pointer() {
             GasBuffer::Empty(EmptyGasList)
         } else {
@@ -828,11 +871,12 @@ impl GradientBuffer {
 
     pub fn as_byte_array<'local>(&self, env: &JNIEnv<'local>) -> JPrimitiveArray<'local, i8> {
         let ptr = self.gradients.as_ptr().cast::<i8>();
+        let byte_len = self.gradients.len() * size_of::<Gradient>();
 
-        let slice = unsafe { std::slice::from_raw_parts(ptr, self.gradients.len()) };
+        let slice = unsafe { std::slice::from_raw_parts(ptr, byte_len) };
 
         let array = env
-            .new_byte_array(self.gradients.len() as jsize)
+            .new_byte_array(byte_len as jsize)
             .expect("array to be constructed");
 
         env.set_byte_array_region(&array, 0, slice)
@@ -925,7 +969,7 @@ pub fn push_gas_out(
         return;
     }
 
-    let total_amount_fraction = gas.total_amount() / presence.count_ones() as f32;
+    let total_amount_fraction = gas.get_total_amount() / presence.count_ones() as f32;
 
     // --- Pass 2: distribute gas into the open adjacent voxels ---
 
@@ -1038,7 +1082,7 @@ impl GasWorldDaemon {
     pub fn new(gasses: Vec<GasData>, atmosphere: FixedGasList) -> Self {
         let world = Box::new(GasWorld {
             gasses: Arc::new(gasses),
-            atmosphere: Arc::new(atmosphere),
+            atmosphere: Box::pin(atmosphere),
             tracker_ids: HashMap::new(),
             trackers: SparseSet::new(),
         });
@@ -1168,16 +1212,19 @@ impl GasWorldDaemon {
 
         unsafe {
             for i in (*tracker).active_voxels.iter() {
-                let x = (i % 16) as u32;
-                let y = ((i / 16) % 16) as u32;
-                let z = ((i / 256) % 16) as u32;
+                let x = (i & 0xF) as u32;
+                let y = ((i >> 4) & 0xF) as u32;
+                let z = ((i >> 8) & 0xF) as u32;
 
                 let primary = (*tracker).get_voxel(x, y, z);
+
+                let primary_mask = primary.get_occlusion_mask();
+                let primary_volume = primary.get_volume();
 
                 let mut primary_gas = world.get_gasses_fast(&mut *tracker, primary);
 
                 for dir in Direction::VALID {
-                    if (primary.get_occlusion_mask() & dir.flag()) != 0 {
+                    if (primary_mask & dir.flag()) != 0 {
                         continue;
                     }
 
@@ -1215,7 +1262,7 @@ impl GasWorldDaemon {
                     let moved = mix(
                         &mut primary_gas,
                         &mut secondary_gas,
-                        primary.get_volume(),
+                        primary_volume,
                         adj_voxel.get_volume(),
                         0f32,
                         false,

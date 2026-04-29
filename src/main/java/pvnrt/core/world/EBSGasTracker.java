@@ -110,7 +110,7 @@ public class EBSGasTracker implements Cloneable {
 
             updates.clear();
 
-            GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, gradients);
+            GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, gradients, ebsX, ebsY, ebsZ);
 
             if (gradients != null) {
                 for (var player : watchingPlayers) {
@@ -173,7 +173,7 @@ public class EBSGasTracker implements Cloneable {
             }
         }
 
-        GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, null);
+        GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, null, ebsX, ebsY, ebsZ);
     }
 
     public void populate(int x, int y, int z) {
@@ -187,7 +187,7 @@ public class EBSGasTracker implements Cloneable {
 
         populate(patches, heightMap, x, y, z, true, null);
 
-        GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, null);
+        GasManager.getGasManager(world).getSimulator().patchEBS(handle, patches, null, ebsX, ebsY, ebsZ);
     }
 
     public void populate(VoxelPatchBuffer patches, HeightMap heightMap, int x, int y, int z, boolean incremental, @Nullable ByteArray3D occlusionCache) {

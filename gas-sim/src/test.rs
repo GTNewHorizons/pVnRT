@@ -1,3 +1,8 @@
+use std::{
+    collections::HashMap,
+    io::{BufRead, Cursor, Read},
+};
+
 use crate::gas::{
     FixedGasList, GasData, GasList, GasListBuilder, GasWorldDaemon, IGasList, Voxel, VoxelPatch,
 };
@@ -57,7 +62,7 @@ fn test_packing() {
 fn test_simple() {
     let mut world = GasWorldDaemon::new(
         GASSES.iter().cloned().collect(),
-        FixedGasList::new(atmosphere()),
+        FixedGasList::new(atmosphere(), GASSES),
     );
 
     let ebs = world.add_ebs(0, 0, 0);
@@ -85,28 +90,89 @@ fn test_simple() {
     panic!();
 }
 
+macro_rules! inc {
+    ($index:ident) => {{
+        let x = *$index;
+        *$index += 1;
+        x
+    }};
+}
+
+fn read_u32(data: &[u8], start: &mut usize) -> u32 {
+    ((data[inc!(start)] as u32) << 24)
+        | ((data[inc!(start)] as u32) << 16)
+        | ((data[inc!(start)] as u32) << 8)
+        | (data[inc!(start)] as u32)
+}
+
+fn read_i32(data: &[u8], start: &mut usize) -> i32 {
+    ((data[inc!(start)] as i32) << 24)
+        | ((data[inc!(start)] as i32) << 16)
+        | ((data[inc!(start)] as i32) << 8)
+        | (data[inc!(start)] as i32)
+}
+
+#[test]
+fn test_parser() {
+    let data = include_bytes!("../../run/client/ebs_patch_dump.bin");
+
+    let mut i = 0;
+
+    let mut parsed_data = HashMap::new();
+
+    while i < data.len() {
+        let x = read_i32(data, &mut i);
+        let y = read_i32(data, &mut i);
+        let z = read_i32(data, &mut i);
+        let count = read_u32(data, &mut i);
+
+        let mut patches = Vec::new();
+
+        for _ in 0..count as usize {
+            patches.push(VoxelPatch::new(read_u32(data, &mut i)));
+        }
+
+        parsed_data.insert((x, y, z), patches);
+    }
+
+    dbg!(parsed_data.len());
+}
+
 #[bench]
 fn test_perf(bencher: &mut Bencher) {
     let mut world = GasWorldDaemon::new(
         GASSES.iter().cloned().collect(),
-        FixedGasList::new(atmosphere()),
+        FixedGasList::new(atmosphere(), GASSES),
     );
 
-    let ebs = world.add_ebs(0, 0, 0);
-    let ebs2 = world.add_ebs(0, 1, 0);
-    world.patch_ebs(
-        ebs,
-        &[VoxelPatch::new_with_values(0, 15, 0, false, 0, 15)],
-        None,
-    );
-    world.patch_ebs(
-        ebs2,
-        &[VoxelPatch::new_with_values(0, 0, 0, true, 0, 15)],
-        None,
-    );
+    let data = include_bytes!("../../run/client/ebs_patch_dump.bin");
+
+    let mut i = 0;
+
+    let mut ebses = Vec::new();
+
+    while i < data.len() {
+        let x = read_i32(data, &mut i);
+        let y = read_i32(data, &mut i);
+        let z = read_i32(data, &mut i);
+        let count = read_u32(data, &mut i);
+
+        let mut patches = Vec::new();
+
+        for _ in 0..count as usize {
+            patches.push(VoxelPatch::new(read_u32(data, &mut i)));
+        }
+
+        let ebs = world.add_ebs(x, y, z);
+        ebses.push(ebs);
+
+        world.patch_ebs(ebs, &patches[..], None);
+    }
 
     bencher.iter(|| {
-        world.tick_ebs(ebs, None);
+        for ebs in &ebses {
+            world.tick_ebs(*ebs, None);
+        }
     });
 
     world.free();
