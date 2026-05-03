@@ -6,12 +6,18 @@ use std::{
 use crate::gas::{
     FixedGasList, GasData, GasList, GasListBuilder, GasWorldDaemon, IGasList, Voxel, VoxelPatch,
 };
+use std::hint::black_box;
 
 extern crate test;
 
 use test::Bencher;
 
 const GASSES: &[GasData] = &[
+    // Null
+    GasData {
+        molar_weight: 0f32,
+        specific_heat_capacity: 0f32,
+    },
     // Oxygen
     GasData {
         molar_weight: 32.0f32,
@@ -36,10 +42,10 @@ const GASSES: &[GasData] = &[
 
 fn atmosphere() -> GasList {
     GasListBuilder::new(GASSES)
-        .add(1, 34.78f32, 20f32)
-        .add(0, 8.92f32, 20f32)
-        .add(2, 0.093f32, 20f32)
-        .add(3, 0.04f32 * 0.01f32, 20f32)
+        .add(2, 34.78f32, 20f32)
+        .add(1, 8.92f32, 20f32)
+        .add(3, 0.093f32, 20f32)
+        .add(4, 0.04f32 * 0.01f32, 20f32)
         .build()
 }
 
@@ -78,16 +84,14 @@ fn test_simple() {
         None,
     );
 
-    dbg!(&world.get_gasses(0, 15, 0));
+    assert_eq!(world.get_gasses(0, 15, 0).get_total_amount(), 0f32);
 
     world.tick_ebs(ebs, None);
     world.tick_ebs(ebs2, None);
 
-    dbg!(&world.get_gasses(0, 16, 0).to_gas_list().to_buffer());
+    assert_ne!(world.get_gasses(0, 15, 0).get_total_amount(), 0f32);
 
     world.free();
-
-    panic!();
 }
 
 macro_rules! inc {
@@ -138,42 +142,42 @@ fn test_parser() {
     dbg!(parsed_data.len());
 }
 
-#[bench]
-fn test_perf(bencher: &mut Bencher) {
-    let mut world = GasWorldDaemon::new(
-        GASSES.iter().cloned().collect(),
-        FixedGasList::new(atmosphere(), GASSES),
-    );
+// #[bench]
+// fn test_perf(bencher: &mut Bencher) {
+//     let mut world = GasWorldDaemon::new(
+//         GASSES.iter().cloned().collect(),
+//         FixedGasList::new(atmosphere(), GASSES),
+//     );
 
-    let data = include_bytes!("../../run/client/ebs_patch_dump.bin");
+//     let data = include_bytes!("../../run/client/ebs_patch_dump.bin");
 
-    let mut i = 0;
+//     let mut i = 0;
 
-    let mut ebses = Vec::new();
+//     let mut ebses = Vec::new();
 
-    while i < data.len() {
-        let x = read_i32(data, &mut i);
-        let y = read_i32(data, &mut i);
-        let z = read_i32(data, &mut i);
-        let count = read_u32(data, &mut i);
+//     while i < data.len() {
+//         let x = read_i32(data, &mut i);
+//         let y = read_i32(data, &mut i);
+//         let z = read_i32(data, &mut i);
+//         let count = read_u32(data, &mut i);
 
-        let mut patches = Vec::new();
+//         let mut patches = Vec::new();
 
-        for _ in 0..count as usize {
-            patches.push(VoxelPatch::new(read_u32(data, &mut i)));
-        }
+//         for _ in 0..count as usize {
+//             patches.push(VoxelPatch::new(read_u32(data, &mut i)));
+//         }
 
-        let ebs = world.add_ebs(x, y, z);
-        ebses.push(ebs);
+//         let ebs = world.add_ebs(x, y, z);
+//         ebses.push(ebs);
 
-        world.patch_ebs(ebs, &patches[..], None);
-    }
+//         world.patch_ebs(ebs, &patches[..], None);
+//     }
 
-    bencher.iter(|| {
-        for ebs in &ebses {
-            world.tick_ebs(*ebs, None);
-        }
-    });
+//     bencher.iter(|| {
+//         for ebs in &ebses {
+//             world.tick_ebs(*ebs, None);
+//         }
+//     });
 
-    world.free();
-}
+//     world.free();
+// }

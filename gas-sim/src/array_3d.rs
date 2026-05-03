@@ -33,7 +33,7 @@ where
             panic!("Invalid Z: {z} (should be within 0..{})", N);
         }
 
-        &self.data[((z * N + y) * N + x)]
+        &self.data[(z * N + y) * N + x]
     }
 
     pub fn set(&mut self, x: usize, y: usize, z: usize, mut value: T) -> T {

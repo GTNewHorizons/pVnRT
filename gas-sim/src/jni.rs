@@ -186,6 +186,8 @@ pub unsafe fn add_gas<'local>(
     let mut inject = unsafe { GasList::from_buffer(from_byte_buffer::<u32>(&env, &gas)) };
 
     inject.eject_all(&mut gasses);
+
+    world.wake_at(x, y, z);
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]

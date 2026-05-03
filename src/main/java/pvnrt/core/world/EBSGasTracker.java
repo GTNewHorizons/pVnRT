@@ -73,9 +73,15 @@ public class EBSGasTracker implements Cloneable {
     }
 
     public void tick() {
+        Chunk chunk = world.getChunkFromChunkCoords(ebsX, ebsZ);
+        var updates = ((EBSExt) chunk.getBlockStorageArray()[ebsY]).pvnrt$getPendingNeighborUpdates();
+
         if (!populated) {
             populated = true;
             populate();
+            // Full populate already captures current state; discard any pre-existing
+            // notifications (e.g. from world generation) so they aren't re-processed.
+            updates.clear();
         }
 
         GradientBuffer gradients;
@@ -85,10 +91,6 @@ public class EBSGasTracker implements Cloneable {
         } else {
             gradients = null;
         }
-
-        Chunk chunk = world.getChunkFromChunkCoords(ebsX, ebsZ);
-
-        var updates = ((EBSExt) chunk.getBlockStorageArray()[ebsY]).pvnrt$getPendingNeighborUpdates();
 
         if (!updates.isEmpty()) {
             final int Y = this.ebsY * 16;

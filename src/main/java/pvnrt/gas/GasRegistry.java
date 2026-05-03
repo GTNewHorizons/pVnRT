@@ -5,7 +5,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 
-import net.minecraft.util.RegistryNamespaced;
 import net.minecraft.util.ResourceLocation;
 
 public class GasRegistry {
@@ -27,7 +26,9 @@ public class GasRegistry {
     }
 
     public static void initIds() {
-        int counter = 0;
+        // 0 = none, skip it
+        GAS_LIST.add(null);
+        int counter = 1;
 
         var gasses = new ArrayList<>(GASSES.entrySet());
 

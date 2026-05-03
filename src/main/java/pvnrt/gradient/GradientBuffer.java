@@ -5,8 +5,6 @@ import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.Iterator;
 
-import net.minecraftforge.common.util.ForgeDirection;
-
 import gnu.trove.procedure.TIntObjectProcedure;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import pvnrt.core.data.PrimitiveBuffer;
@@ -48,11 +46,11 @@ public class GradientBuffer implements PrimitiveBuffer<GradientView>, IGradientB
 
     @Override
     public void addGradient(int x, int y, int z, float gx, float gy, float gz) {
-        int gxi = clamp(gx, 8, -15, 15) + 15;
-        int gyi = clamp(gy, 8, -15, 15) + 15;
-        int gzi = clamp(gz, 8, -15, 15) + 15;
+        int gxi = clamp(gx, 16, -16, 15) + 16;
+        int gyi = clamp(gy, 16, -16, 15) + 16;
+        int gzi = clamp(gz, 16, -16, 15) + 16;
 
-        data.add((x & 0xF) | ((y & 0xF) << 4) | ((z & 0xF) << 8) | ((gxi & 31) << 12) | ((gyi & 31) << 17) | ((gzi & 31) << 22));
+        data.add((x & 0xF) | ((y & 0xF) << 4) | ((z & 0xF) << 8) | ((gxi & 0x1F) << 12) | ((gyi & 0x1F) << 17) | ((gzi & 0x1F) << 22));
     }
 
     @Override
@@ -176,11 +174,11 @@ public class GradientBuffer implements PrimitiveBuffer<GradientView>, IGradientB
         private int index;
 
         /*
-        Layout
+        Layout (matches Rust Gradient bit_struct)
 
-        - Bits 22-26: Z gradient (0-31, normalized & clamped from -2f to +2f)
-        - Bits 17-21: Y gradient (0-31, normalized & clamped from -2f to +2f)
-        - Bits 12-16: X gradient (0-31, normalized & clamped from -2f to +2f)
+        - Bits 22-26: Z gradient (0-31, encoded as (dz*16).clamp(-16,15)+16)
+        - Bits 17-21: Y gradient (0-31, encoded as (dy*16).clamp(-16,15)+16)
+        - Bits 12-16: X gradient (0-31, encoded as (dx*16).clamp(-16,15)+16)
         - Bits 8-11: Z position (0-15)
         - Bits 4-7: Y position (0-15)
         - Bits 0-3: X position (0-15)
@@ -209,14 +207,16 @@ public class GradientBuffer implements PrimitiveBuffer<GradientView>, IGradientB
             return (data.getInt(index) >> 8) & 0xF;
         }
 
-        public ForgeDirection getDirection() {
-            int dir = (data.getInt(index) >> 12) & 0b111;
-
-            return ForgeDirection.getOrientation(dir);
+        public float dx() {
+            return (((data.getInt(index) >> 12) & 0x1F) - 16) / 16f;
         }
 
-        public float getMagnitude() {
-            return ((data.getInt(index) >> 15) & 0b1111) * 0.25f;
+        public float dy() {
+            return (((data.getInt(index) >> 17) & 0x1F) - 16) / 16f;
+        }
+
+        public float dz() {
+            return (((data.getInt(index) >> 22) & 0x1F) - 16) / 16f;
         }
     }
 }

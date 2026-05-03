@@ -5,10 +5,11 @@
 #![feature(generic_const_exprs)]
 #![feature(box_as_ptr)]
 #![feature(buf_read_has_data_left)]
+#![feature(portable_simd)]
 
-mod array_3d;
-mod gas;
-mod jni;
-mod simple_sparse_set;
-mod sparse_set;
-mod test;
+pub mod array_3d;
+pub mod gas;
+pub mod jni;
+pub mod simple_sparse_set;
+pub mod sparse_set;
+pub mod test;

@@ -7,7 +7,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ActiveRenderInfo;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
-import net.minecraftforge.common.util.ForgeDirection;
 
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
@@ -81,19 +80,21 @@ public class GradientRenderer {
             Random rng = ThreadLocalRandom.current();
 
             gradients.forEachFast((int ignored, GradientView g) -> {
-                ForgeDirection dir = g.getDirection();
-
-                int dx = dir.offsetX;
-                int dy = dir.offsetY;
-                int dz = dir.offsetZ;
-
                 double x = g.x() + 0.5;
                 double y = g.y() + 0.5;
                 double z = g.z() + 0.5;
 
-                double mag = g.getMagnitude();
+                float dx = g.dx();
+                float dy = g.dy();
+                float dz = g.dz();
 
-                int count = mag >= 1f ? 4 : 2;
+                float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+                dx /= len;
+                dy /= len;
+                dz /= len;
+
+                int count = (int) len + 1;
 
                 for (int i = 0; i < count; i++) {
                     double x2 = x + rng.nextFloat() * 0.8 - 0.4;
@@ -104,9 +105,9 @@ public class GradientRenderer {
                         x2,
                         y2,
                         z2,
-                        x2 + dx * mag + (rng.nextFloat() * 0.1 - 0.05),
-                        y2 + dy * mag + (rng.nextFloat() * 0.1 - 0.05),
-                        z2 + dz * mag + (rng.nextFloat() * 0.1 - 0.05),
+                        x2 + dx + (rng.nextFloat() * 0.2 - 0.1),
+                        y2 + dy + (rng.nextFloat() * 0.2 - 0.1),
+                        z2 + dz + (rng.nextFloat() * 0.2 - 0.1),
                         now + rng.nextLong() % 500_000_000));
                 }
 

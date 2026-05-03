@@ -4,9 +4,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
 
 import pvnrt.gas.FixedGasList;
 import pvnrt.gas.GasList;
@@ -26,15 +24,16 @@ public class NativeGasSimulator implements AutoCloseable {
             .toDirectBuffer();
 
         daemon = init(gasBuffer, atmoBuffer);
-        try {
-            out = new DataOutputStream(Files.newOutputStream(
-                Paths.get("ebs_patch_dump.bin"),
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING,
-                StandardOpenOption.WRITE));
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+//        try {
+//            out = new DataOutputStream(Files.newOutputStream(
+//                Paths.get("ebs_patch_dump.bin"),
+//                StandardOpenOption.CREATE,
+//                StandardOpenOption.TRUNCATE_EXISTING,
+//                StandardOpenOption.WRITE));
+//        } catch (IOException e) {
+//            throw new RuntimeException(e);
+//        }
+        out = null;
     }
 
     public static void init() {
@@ -62,9 +61,9 @@ public class NativeGasSimulator implements AutoCloseable {
     }
 
     public void patchEBS(long ebs, VoxelPatchBuffer patches, GradientBuffer gradients, int x, int y, int z) {
-        if (patches.size() == 4096) {
-            dumpPatchCall(x, y, z, patches);
-        }
+//        if (patches.size() == 4096) {
+//            dumpPatchCall(x, y, z, patches);
+//        }
 
         byte[] gradientData = patch_ebs(daemon, ebs, patches.toDirectBuffer(), gradients != null);
 

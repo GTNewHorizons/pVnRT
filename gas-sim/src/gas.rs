@@ -2,16 +2,16 @@ use core::panic;
 use std::{
     collections::HashMap,
     fmt::{Debug, Display},
-    iter::Empty,
     ops::{Deref, DerefMut},
     pin::Pin,
+    simd::{cmp::SimdPartialEq, f32x4, num::SimdFloat, u32x4},
     sync::Arc,
 };
 
 use bit_set::BitSet;
 use jni::{JNIEnv, objects::JPrimitiveArray, sys::jsize};
 use jni_export::bit_struct;
-use num::Num;
+use num::{Num, NumCast, Signed};
 use smallvec::SmallVec;
 
 use crate::{
@@ -26,6 +26,7 @@ type WC = i32;
 type EC = u32;
 
 const FULLY_OCCLUDED: u32 = 0b11_1111;
+const WAKE_THRESHOLD: f32 = 0.01; // mols; flow below this is considered negligible
 
 pub fn map<T: Num + Copy>(x: T, in_min: T, in_max: T, out_min: T, out_max: T) -> T {
     (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
@@ -109,25 +110,24 @@ pub trait IGasList {
     fn get_energy(&self) -> f32;
     fn get_total_heat_capacity(&self, gas_data: &[GasData]) -> f32;
 
-    /// Adds `amount` mols of `gas` carrying `energy` joules.
-    fn add(&mut self, gas: GasId, amount: f32, energy: f32);
+    fn get_contents(&self) -> Vec<GasStack>;
+
+    fn to_gas_list(&self) -> GasList {
+        let contents = self.get_contents();
+
+        GasList::from_slice(self.get_energy(), &contents[..])
+    }
+
+    fn add_energy(&mut self, energy: f32);
+
+    /// Adds `amount` mols of `gas`.
+    fn add(&mut self, gas: GasId, amount: f32);
 
     /// Moves all contents into `other`, clearing `self`.
-    fn eject_all(&mut self, other: &mut impl IGasList);
+    fn eject_all(&mut self, other: &mut impl IGasList) -> f32;
 
     /// Moves `ratio` of each stack into `other`.
-    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32);
-
-    /// Iterates over all contained gasses
-    fn iter(&self) -> impl Iterator<Item = &GasStack>;
-
-    /// Returns an independent `GasList` snapshot of this list's contents.
-    /// Matches Java's `IGasList.clone()` return type.
-    fn to_gas_list(&self) -> GasList;
-
-    fn get_contents(&self) -> &[GasStack];
-
-    fn extract(&mut self, index: usize, amount: f32, energy: f32);
+    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) -> f32;
 }
 
 unsafe fn transmute_slice<'a, A, B>(slice: &'a [A]) -> &'a [B] {
@@ -144,19 +144,56 @@ unsafe fn transmute_slice_mut<'a, A, B>(slice: &'a mut [A]) -> &'a mut [B] {
 
 #[derive(Debug, Clone, Default)]
 pub struct GasList {
-    pub contents: SmallVec<[GasStack; 4]>,
+    pub gasses: u32x4,
+    pub amounts: f32x4,
+    pub contents: Option<Vec<GasStack>>,
     pub energy: f32,
 }
 
 impl GasList {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_slice(energy: f32, gasses: &[GasStack]) -> Self {
+        let mut list = GasList::new();
+        list.energy = energy;
+
+        for stack in gasses {
+            list.add(stack.gas, stack.amount);
+        }
+
+        list
+    }
+
     pub unsafe fn from_buffer(buffer: &[u32]) -> Self {
         let energy = f32::from_bits(buffer[0]);
 
         let buffer = unsafe { transmute_slice::<_, GasStack>(&buffer[1..]) };
-        dbg!(&buffer);
+
+        let mut gasses = u32x4::default();
+        let mut amounts = f32x4::default();
+        let mut contents = None;
+
+        for i in 0..buffer.len() {
+            let stack = &buffer[i];
+
+            if i > 3 {
+                if contents.is_none() {
+                    contents = Some(Vec::new());
+                }
+
+                contents.as_mut().unwrap().push(stack.clone());
+            } else {
+                gasses[i] = stack.gas.into();
+                amounts[i] = stack.amount;
+            }
+        }
 
         Self {
-            contents: buffer.iter().cloned().collect(),
+            gasses,
+            amounts,
+            contents,
             energy,
         }
     }
@@ -166,12 +203,24 @@ impl GasList {
 
         out.push(f32::to_bits(self.energy));
 
-        for stack in self.contents.iter() {
-            out.push(stack.gas.0);
-            out.push(f32::to_bits(stack.amount));
+        for i in 0..4 {
+            let id = self.gasses[i];
+
+            if id == 0 {
+                continue;
+            }
+
+            out.push(id);
+            out.push(f32::to_bits(self.amounts[i]));
         }
 
-        dbg!(&out);
+        if let Some(contents) = self.contents.as_deref() {
+            for stack in contents {
+                out.push(stack.gas.into());
+                out.push(f32::to_bits(stack.amount));
+            }
+        }
+
         out
     }
 }
@@ -179,7 +228,13 @@ impl GasList {
 impl IGasList for GasList {
     #[inline]
     fn get_total_amount(&self) -> f32 {
-        self.contents.iter().map(|s| s.amount).sum()
+        let mut amount = self.amounts.reduce_sum();
+
+        if let Some(heap) = self.contents.as_ref() {
+            amount += heap.iter().map(|s| s.amount).sum::<f32>();
+        }
+
+        amount
     }
 
     #[inline]
@@ -189,49 +244,131 @@ impl IGasList for GasList {
 
     #[inline]
     fn get_total_heat_capacity(&self, gas_data: &[GasData]) -> f32 {
-        let mut heat_cap = 0.0f32;
-        for stack in &self.contents {
-            if let Some(data) = gas_data.get(*stack.gas as usize) {
-                heat_cap += stack.amount * data.specific_heat_capacity * data.molar_weight;
+        let mut heat_cap = 0f32;
+
+        for i in 0..4 {
+            let gas = self.gasses[i];
+
+            if gas > 0 {
+                let amount = self.amounts[i];
+
+                if let Some(data) = gas_data.get(gas as usize) {
+                    heat_cap += amount * data.specific_heat_capacity * data.molar_weight;
+                }
             }
         }
+
+        if let Some(contents) = self.contents.as_ref() {
+            for stack in contents {
+                if let Some(data) = gas_data.get(*stack.gas as usize) {
+                    heat_cap += stack.amount * data.specific_heat_capacity * data.molar_weight;
+                }
+            }
+        }
+
         heat_cap
     }
 
-    #[inline]
-    fn add(&mut self, gas: GasId, amount: f32, energy: f32) {
-        self.energy += energy;
-        for stack in &mut self.contents {
-            if stack.gas == gas {
-                stack.amount += amount;
-                return;
+    fn get_contents(&self) -> Vec<GasStack> {
+        let mut out = Vec::new();
+
+        for i in 0..4 {
+            let gas = self.gasses[i];
+
+            if gas > 0 {
+                let amount = self.amounts[i];
+
+                out.push(GasStack {
+                    gas: gas.into(),
+                    amount,
+                });
             }
         }
-        self.contents.push(GasStack { gas, amount });
+
+        if let Some(contents) = self.contents.as_ref() {
+            out.extend(contents.iter().cloned());
+        }
+
+        out
+    }
+
+    #[inline]
+    fn add_energy(&mut self, energy: f32) {
+        self.energy += energy;
+    }
+
+    #[inline]
+    fn add(&mut self, gas: GasId, amount: f32) {
+        let mask = self.gasses.simd_eq(u32x4::splat(gas.into()));
+
+        let simd: u32 = mask.to_bitmask().trailing_zeros();
+
+        if simd <= 3 {
+            self.amounts[simd as usize] += amount;
+            return;
+        }
+
+        if let Some(contents) = self.contents.as_mut() {
+            for stack in contents.iter_mut() {
+                if stack.gas == gas {
+                    stack.amount += amount;
+                    return;
+                }
+            }
+        }
+
+        let mask = self.gasses.simd_eq(u32x4::splat(0));
+
+        let simd = mask.to_bitmask().trailing_zeros();
+
+        if simd <= 3 {
+            self.gasses[simd as usize] = gas.into();
+            self.amounts[simd as usize] = amount;
+            return;
+        }
+
+        self.contents
+            .get_or_insert_default()
+            .push(GasStack { gas, amount });
     }
 
     /// Moves all contents into `other`, clearing `self`. Distributes energy
     /// proportionally to mols, matching GasList.ejectAll.
-    fn eject_all(&mut self, other: &mut impl IGasList) {
-        let n_total = self.get_total_amount();
-        let e_per_mol = if n_total > 0.0 {
-            self.energy / n_total
-        } else {
-            0.0
-        };
+    fn eject_all(&mut self, other: &mut impl IGasList) -> f32 {
+        let mut moved = 0f32;
 
-        for i in 0..self.contents.len() {
-            let amount = self.contents[i].amount;
-            let gas = self.contents[i].gas;
-            other.add(gas, amount, e_per_mol * amount);
+        for i in 0..4 {
+            let gas = self.gasses[i];
+
+            if gas > 0 {
+                let amount = self.amounts[i];
+
+                other.add(gas.into(), amount);
+                moved += amount;
+            }
         }
 
-        self.contents.clear();
-        self.energy = 0.0;
+        if let Some(contents) = self.contents.as_mut() {
+            for i in 0..contents.len() {
+                let gas = contents[i].gas;
+                let amount = contents[i].amount;
+                other.add(gas, amount);
+                moved += amount;
+            }
+        }
+
+        other.add_energy(self.energy);
+
+        self.energy = 0f32;
+        self.gasses = Default::default();
+        self.amounts = Default::default();
+        self.contents = None;
+
+        moved
     }
 
     /// Moves `ratio` of each gas stack into `other`, matching GasList.ejectRatio.
-    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) {
+    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) -> f32 {
         let n_total = self.get_total_amount();
         let e_per_mol = if n_total > 0.0 {
             self.energy / n_total
@@ -239,33 +376,38 @@ impl IGasList for GasList {
             0.0
         };
 
-        for i in 0..self.contents.len() {
-            let xfer = self.contents[i].amount * ratio;
-            self.contents[i].amount -= xfer;
-            other.add(self.contents[i].gas, xfer, e_per_mol * xfer);
+        let mut moved = 0f32;
+
+        for i in 0..4 {
+            let gas = self.gasses[i];
+
+            if gas > 0 {
+                let xfer = self.amounts[i] * ratio;
+                self.amounts[i] -= xfer;
+
+                other.add(gas.into(), xfer);
+
+                moved += xfer;
+            }
+        }
+
+        if let Some(contents) = self.contents.as_mut() {
+            for stack in contents {
+                let xfer = stack.amount * ratio;
+                stack.amount -= xfer;
+
+                other.add(stack.gas, xfer);
+
+                moved += xfer;
+            }
         }
 
         // Equivalent to summing (e_per_mol * xfer_i) inside the loop.
-        self.energy -= e_per_mol * n_total * ratio;
-    }
+        let e_xfer = e_per_mol * moved;
+        other.add_energy(e_xfer);
+        self.energy -= e_xfer;
 
-    fn iter(&self) -> impl Iterator<Item = &GasStack> {
-        self.contents.iter()
-    }
-
-    fn to_gas_list(&self) -> GasList {
-        self.clone()
-    }
-
-    #[inline]
-    fn get_contents(&self) -> &[GasStack] {
-        &self.contents
-    }
-
-    #[inline]
-    fn extract(&mut self, index: usize, amount: f32, energy: f32) {
-        self.contents[index].amount -= amount;
-        self.energy -= energy;
+        moved
     }
 }
 
@@ -285,9 +427,9 @@ impl<'a> GasListBuilder<'a> {
     pub fn add(mut self, gas: impl Into<GasId>, mols: f32, celcius: f32) -> Self {
         let gas: GasId = gas.into();
 
-        self.list.add(
-            gas,
-            mols,
+        self.list.add(gas, mols);
+
+        self.list.add_energy(
             mols * self.gasses[gas.0 as usize].specific_heat_capacity
                 * self.gasses[gas.0 as usize].molar_weight
                 * (celcius + 273f32),
@@ -363,48 +505,15 @@ pub fn mix(
     // frac is derived so there is no pressure overshoot after the transfer.
     let frac = delta_p.abs() / (total_p * 2.0);
 
-    let mut moved = 0.0f32;
-
     // pv = nRT
 
     if delta_p > 0.0 {
         // --- Flow: A → B ---
-        let energy_density_a = if mols_a > 0.0 { energy_a / mols_a } else { 0.0 };
-
-        let contents: SmallVec<[_; 4]> = a
-            .get_contents()
-            .iter()
-            .map(|s| (s.gas, s.amount * frac))
-            .collect();
-
-        for (i, (gas, amount)) in contents.into_iter().enumerate() {
-            let e = energy_density_a * amount;
-            a.extract(i, amount, e);
-            b.add(gas, amount, e);
-
-            moved += amount;
-        }
+        a.eject_ratio(b, frac)
     } else {
-        // --- Flow: B → A ---
-
-        let energy_density_b = if mols_b > 0.0 { energy_b / mols_b } else { 0.0 };
-
-        let contents: SmallVec<[_; 4]> = b
-            .get_contents()
-            .iter()
-            .map(|s| (s.gas, s.amount * frac))
-            .collect();
-
-        for (i, (gas, amount)) in contents.into_iter().enumerate() {
-            let e = energy_density_b * amount;
-            b.extract(i, amount, e);
-            a.add(gas, amount, e);
-
-            moved -= amount;
-        }
+        // --- Flow: B → A --- (negative = opposite direction)
+        -b.eject_ratio(a, frac)
     }
-
-    moved
 }
 
 #[derive(Debug, Clone)]
@@ -421,7 +530,8 @@ impl Default for GasListPointer {
 /// inner `base` without modifying it. Matches Java's `FixedGasList`.
 #[derive(Debug, Clone)]
 pub struct FixedGasList {
-    pub base: GasList,
+    pub contents: SmallVec<[GasStack; 8]>,
+    pub energy: f32,
     pub total_amount: f32,
     pub total_heat_capacity: f32,
 }
@@ -429,9 +539,10 @@ pub struct FixedGasList {
 impl FixedGasList {
     pub fn new(base: GasList, gas_data: &[GasData]) -> Self {
         Self {
+            contents: base.get_contents().into_iter().collect(),
+            energy: base.get_energy(),
             total_amount: base.get_total_amount(),
             total_heat_capacity: base.get_total_heat_capacity(gas_data),
-            base,
         }
     }
 }
@@ -444,7 +555,7 @@ impl IGasList for FixedGasList {
 
     #[inline]
     fn get_energy(&self) -> f32 {
-        self.base.energy
+        self.energy
     }
 
     #[inline]
@@ -452,46 +563,40 @@ impl IGasList for FixedGasList {
         self.total_heat_capacity
     }
 
+    #[inline]
+    fn get_contents(&self) -> Vec<GasStack> {
+        self.contents.to_vec()
+    }
+
+    #[inline]
+    fn add_energy(&mut self, _energy: f32) {}
+
     /// No-op: the reservoir composition never changes.
     #[inline]
-    fn add(&mut self, _gas: GasId, _amount: f32, _energy: f32) {}
+    fn add(&mut self, _gas: GasId, _amount: f32) {}
 
     /// No-op: the reservoir cannot be emptied.
-    fn eject_all(&mut self, _other: &mut impl IGasList) {}
+    fn eject_all(&mut self, other: &mut impl IGasList) -> f32 {
+        for stack in &self.contents {
+            other.add(stack.gas, stack.amount);
+        }
+
+        other.add_energy(self.energy);
+
+        self.total_amount
+    }
 
     /// Donates `ratio` of each base stack to `other` without modifying `self`.
     /// Matches FixedGasList.ejectRatio: an infinite source that never depletes.
-    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) {
-        let n_total = self.base.get_total_amount();
-        let e_per_mol = if n_total > 0.0 {
-            self.base.energy / n_total
-        } else {
-            0.0
-        };
-
-        for i in 0..self.base.contents.len() {
-            let amount = self.base.contents[i].amount;
-            let gas = self.base.contents[i].gas;
-            let xfer = amount * ratio;
-            other.add(gas, xfer, e_per_mol * xfer);
+    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) -> f32 {
+        for stack in &self.contents {
+            other.add(stack.gas, stack.amount * ratio);
         }
-    }
 
-    fn iter(&self) -> impl Iterator<Item = &GasStack> {
-        self.base.iter()
-    }
+        other.add_energy(self.energy * ratio);
 
-    fn to_gas_list(&self) -> GasList {
-        self.base.clone()
+        self.total_amount * ratio
     }
-
-    #[inline]
-    fn get_contents(&self) -> &[GasStack] {
-        self.base.get_contents()
-    }
-
-    #[inline]
-    fn extract(&mut self, _index: usize, _amount: f32, _energy: f32) {}
 }
 
 #[derive(Debug)]
@@ -513,32 +618,24 @@ impl IGasList for EmptyGasList {
         0f32
     }
 
-    #[inline]
-    fn add(&mut self, _gas: GasId, _amount: f32, _energy: f32) {}
+    fn get_contents(&self) -> Vec<GasStack> {
+        Vec::new()
+    }
+
+    fn add_energy(&mut self, _energy: f32) {}
 
     #[inline]
-    fn eject_all(&mut self, _other: &mut impl IGasList) {}
+    fn add(&mut self, _gas: GasId, _amount: f32) {}
 
     #[inline]
-    fn eject_ratio(&mut self, _other: &mut impl IGasList, _ratio: f32) {}
-
-    #[inline]
-    fn iter(&self) -> impl Iterator<Item = &GasStack> {
-        Empty::default()
+    fn eject_all(&mut self, _other: &mut impl IGasList) -> f32 {
+        0f32
     }
 
     #[inline]
-    fn to_gas_list(&self) -> GasList {
-        GasList::default()
+    fn eject_ratio(&mut self, _other: &mut impl IGasList, _ratio: f32) -> f32 {
+        0f32
     }
-
-    #[inline]
-    fn get_contents(&self) -> &[GasStack] {
-        &[]
-    }
-
-    #[inline]
-    fn extract(&mut self, _index: usize, _amount: f32, _energy: f32) {}
 }
 
 pub enum GasBuffer {
@@ -585,66 +682,51 @@ impl IGasList for GasBuffer {
         }
     }
 
-    #[inline]
-    fn add(&mut self, gas: GasId, amount: f32, energy: f32) {
+    fn get_contents(&self) -> Vec<GasStack> {
         match self {
-            GasBuffer::Empty(_) => {}
-            GasBuffer::Voxel(l) => unsafe { (**l).add(gas, amount, energy) },
-            GasBuffer::World(_) => {}
-        }
-    }
-
-    fn eject_all(&mut self, other: &mut impl IGasList) {
-        match self {
-            GasBuffer::Empty(_) => {}
-            GasBuffer::Voxel(l) => unsafe { (**l).eject_all(other) },
-            GasBuffer::World(_) => {}
-        }
-    }
-
-    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) {
-        match self {
-            GasBuffer::Empty(_) => {}
-            GasBuffer::Voxel(l) => unsafe { (**l).eject_ratio(other, ratio) },
-            GasBuffer::World(_) => {}
-        }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &GasStack> {
-        match self {
-            GasBuffer::Empty(l) => Box::new(l.iter()) as Box<dyn Iterator<Item = &GasStack>>,
-            GasBuffer::Voxel(l) => {
-                Box::new(unsafe { (**l).iter() }) as Box<dyn Iterator<Item = &GasStack>>
-            }
-            GasBuffer::World(l) => {
-                Box::new(unsafe { (**l).iter() }) as Box<dyn Iterator<Item = &GasStack>>
-            }
-        }
-    }
-
-    fn to_gas_list(&self) -> GasList {
-        match self {
-            GasBuffer::Empty(l) => l.to_gas_list(),
-            GasBuffer::Voxel(l) => unsafe { (**l).to_gas_list() },
-            GasBuffer::World(l) => unsafe { (**l).to_gas_list() },
-        }
-    }
-
-    #[inline]
-    fn get_contents(&self) -> &[GasStack] {
-        match self {
-            GasBuffer::Empty(l) => l.get_contents(),
+            GasBuffer::Empty(_) => Vec::new(),
             GasBuffer::Voxel(l) => unsafe { (**l).get_contents() },
             GasBuffer::World(l) => unsafe { (**l).get_contents() },
         }
     }
 
     #[inline]
-    fn extract(&mut self, index: usize, amount: f32, energy: f32) {
+    fn add_energy(&mut self, energy: f32) {
         match self {
             GasBuffer::Empty(_) => {}
-            GasBuffer::Voxel(l) => unsafe { (**l).extract(index, amount, energy) },
+            GasBuffer::Voxel(l) => unsafe { (**l).add_energy(energy) },
             GasBuffer::World(_) => {}
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, gas: GasId, amount: f32) {
+        match self {
+            GasBuffer::Empty(_) => {}
+            GasBuffer::Voxel(l) => unsafe { (**l).add(gas, amount) },
+            GasBuffer::World(_) => {}
+        }
+    }
+
+    fn eject_all(&mut self, other: &mut impl IGasList) -> f32 {
+        match self {
+            GasBuffer::Empty(_) => 0f32,
+            GasBuffer::Voxel(l) => unsafe { (**l).eject_all(other) },
+            GasBuffer::World(l) => unsafe {
+                // pretend the FixedGasList is mut even though it isn't, because this call never modifies the list
+                (*l.cast_mut()).eject_all(other)
+            },
+        }
+    }
+
+    fn eject_ratio(&mut self, other: &mut impl IGasList, ratio: f32) -> f32 {
+        match self {
+            GasBuffer::Empty(_) => 0f32,
+            GasBuffer::Voxel(l) => unsafe { (**l).eject_ratio(other, ratio) },
+            GasBuffer::World(l) => unsafe {
+                // pretend the FixedGasList is mut even though it isn't, because this call never modifies the list
+                (*l.cast_mut()).eject_ratio(other, ratio)
+            },
         }
     }
 }
@@ -699,6 +781,26 @@ impl Direction {
             Direction::East => Direction::West,
         }
     }
+
+    pub fn ordinal(self) -> usize {
+        self as usize
+    }
+
+    pub fn from_offset<T: Num + Signed + NumCast>(x: T, y: T, z: T) -> Option<Direction> {
+        match (
+            x.to_i32().unwrap(),
+            y.to_i32().unwrap(),
+            z.to_i32().unwrap(),
+        ) {
+            (0, -1, 0) => Some(Direction::Down),
+            (0, 1, 0) => Some(Direction::Up),
+            (0, 0, -1) => Some(Direction::North),
+            (0, 0, 1) => Some(Direction::South),
+            (-1, 0, 0) => Some(Direction::West),
+            (1, 0, 0) => Some(Direction::East),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -711,6 +813,7 @@ pub struct EBSGasTracker {
 
     pub voxels: Array3D<Voxel, 16>,
     pub active_voxels: BitSet,
+    pub updated_voxels: BitSet,
     pub gasses: SimpleSparseSet<GasListPointer>,
 }
 
@@ -725,7 +828,46 @@ impl EBSGasTracker {
             neighbours: OffsetArray3D::new(),
             voxels: Array3D::new(),
             active_voxels: BitSet::new(),
+            updated_voxels: BitSet::new(),
             gasses: SimpleSparseSet::new(),
+        }
+    }
+
+    fn wake(&mut self, x: u32, y: u32, z: u32) {
+        let i = ((z * 16 + y) * 16 + x) as usize;
+        if self.active_voxels.contains(i) {
+            self.updated_voxels.insert(i);
+        }
+    }
+
+    /// Wakes `(x,y,z)` and all in-EBS face-adjacent neighbors.
+    pub fn wake_and_neighbors(&mut self, x: u32, y: u32, z: u32) {
+        self.wake(x, y, z);
+        for dir in Direction::VALID {
+            let (dx, dy, dz) = dir.offset();
+            let x2 = x as i32 + dx;
+            let y2 = y as i32 + dy;
+            let z2 = z as i32 + dz;
+            if x2 >= 0 && x2 < 16 && y2 >= 0 && y2 < 16 && z2 >= 0 && z2 < 16 {
+                self.wake(x2 as u32, y2 as u32, z2 as u32);
+            }
+        }
+    }
+
+    /// Wakes all active voxels on the given face (used for cross-EBS propagation).
+    pub fn wake_face(&mut self, dir: Direction) {
+        for a in 0..16u32 {
+            for b in 0..16u32 {
+                let (x, y, z) = match dir {
+                    Direction::Down => (a, 0, b),
+                    Direction::Up => (a, 15, b),
+                    Direction::North => (a, b, 0),
+                    Direction::South => (a, b, 15),
+                    Direction::West => (0, a, b),
+                    Direction::East => (15, a, b),
+                };
+                self.wake(x, y, z);
+            }
         }
     }
 
@@ -821,26 +963,20 @@ bit_struct! {
         x: u32 [0..4],
         y: u32 [4..8],
         z: u32 [8..12],
-        dir: usize [12..15],
-        magnitude: u32 [15..19],
+        /// -16 to 15
+        dx: u32 [12..17],
+        /// -16 to 15
+        dy: u32 [17..22],
+        /// -16 to 15
+        dz: u32 [22..27],
     }
 }
 
 impl Gradient {
-    pub fn get_real_dir(&self) -> Direction {
-        Direction::VALID[self.get_dir()]
-    }
-
-    pub fn set_real_dir(&mut self, dir: Direction) {
-        self.set_dir(dir as usize);
-    }
-
-    pub fn get_real_magnitude(&self) -> f32 {
-        self.get_magnitude() as f32 * 0.25f32
-    }
-
-    pub fn set_real_magnitude(&mut self, mag: f32) {
-        self.set_magnitude(((mag * 4f32) as u32).clamp(0, 15));
+    pub fn set_deltas(&mut self, dx: f32, dy: f32, dz: f32) {
+        self.set_dx((((dx * 16f32).clamp(-16f32, 15f32) as i32) + 16) as u32);
+        self.set_dy((((dy * 16f32).clamp(-16f32, 15f32) as i32) + 16) as u32);
+        self.set_dz((((dz * 16f32).clamp(-16f32, 15f32) as i32) + 16) as u32);
     }
 }
 
@@ -855,16 +991,13 @@ impl GradientBuffer {
         }
     }
 
-    pub fn add_gradient(&mut self, x: u32, y: u32, z: u32, dir: Direction, mag: f32) {
+    pub fn add_gradient(&mut self, x: u32, y: u32, z: u32, dx: f32, dy: f32, dz: f32) {
         let mut grad = Gradient::default();
 
         grad.set_x(x);
         grad.set_y(y);
         grad.set_z(z);
-
-        grad.set_real_dir(dir);
-
-        grad.set_real_magnitude(mag);
+        grad.set_deltas(dx, dy, dz);
 
         self.gradients.push(grad);
     }
@@ -887,14 +1020,14 @@ impl GradientBuffer {
 }
 
 /// Gets the voxel (and its tracker) that is adjacent to a voxel within a known EBS
-fn get_relative(
-    trackers: &mut SparseSet<PinnedTracker>,
+fn get_relative<'a>(
+    trackers: &'a mut SparseSet<PinnedTracker>,
     base_ptr: *mut EBSGasTracker,
     x: EC,
     y: EC,
     z: EC,
     dir: Direction,
-) -> Option<(&mut EBSGasTracker, Voxel)> {
+) -> Option<(&'a mut EBSGasTracker, Voxel)> {
     let (dx, dy, dz) = dir.offset();
     let x2 = x as i32 + dx;
     let y2 = y as i32 + dy;
@@ -904,12 +1037,10 @@ fn get_relative(
     let ey2 = y2 >> 4;
     let ez2 = z2 >> 4;
 
-    let adjacent = if ex2 == 0 && ey2 == 0 && ez2 == 0 {
+    let adjacent: &mut EBSGasTracker = if ex2 == 0 && ey2 == 0 && ez2 == 0 {
         unsafe { &mut *base_ptr }
     } else {
-        let relative = unsafe { &*base_ptr }.get_relative(ex2, ey2, ez2)?;
-
-        unsafe { &mut *trackers.get_pointer_mut(relative)? }
+        unsafe { &mut *trackers.get_pointer_mut((*base_ptr).get_relative(ex2, ey2, ez2)?)? }
     };
 
     let secondary = adjacent.get_voxel((x2 & 0xF) as u32, (y2 & 0xF) as u32, (z2 & 0xF) as u32);
@@ -978,12 +1109,6 @@ pub fn push_gas_out(
             continue;
         }
 
-        let remaining = presence.count_ones();
-
-        if remaining == 0 {
-            break;
-        }
-
         let (adj_tracker, adj_voxel) = match get_relative(trackers, ebs, x, y, z, dir) {
             Some(t) => t,
             None => {
@@ -996,16 +1121,36 @@ pub fn push_gas_out(
             None => continue,
         };
 
+        let remaining = presence.count_ones();
+
         if remaining == 1 {
             gas.eject_all(secondary_gas);
         } else {
             gas.eject_ratio(secondary_gas, 1.0 / remaining as f32);
         }
 
+        let (dx, dy, dz) = dir.offset();
+        adj_tracker.wake_and_neighbors(
+            ((x as i32 + dx) & 0xF) as u32,
+            ((y as i32 + dy) & 0xF) as u32,
+            ((z as i32 + dz) & 0xF) as u32,
+        );
+
         presence &= !dir.flag();
 
         if let Some(grads) = gradients {
-            grads.add_gradient(x, y, z, dir, total_amount_fraction * 2f32);
+            grads.add_gradient(
+                x,
+                y,
+                z,
+                dx as f32 * total_amount_fraction,
+                dy as f32 * total_amount_fraction,
+                dz as f32 * total_amount_fraction,
+            );
+        }
+
+        if presence == 0 {
+            break;
         }
     }
 }
@@ -1144,10 +1289,6 @@ impl GasWorldDaemon {
         patches: &[VoxelPatch],
         mut gradients: Option<&mut GradientBuffer>,
     ) {
-        if patches.len() == 1 {
-            dbg!(&patches);
-        }
-
         let world = unsafe { &mut *self.world };
 
         let tracker: *mut EBSGasTracker = match world.trackers.get_mut(ebs) {
@@ -1162,23 +1303,24 @@ impl GasWorldDaemon {
                 let mut existing =
                     (*tracker).get_voxel(patch.get_x(), patch.get_y(), patch.get_z());
 
+                let voxel_idx =
+                    ((patch.get_z() * 16 + patch.get_y()) * 16 + patch.get_x()) as usize;
+
                 if !existing.get_has_gas_pointer() && patch.needs_gas_buffer() {
                     let pointer = (*tracker).gasses.insert(Default::default());
 
                     existing.set_gas_pointer(pointer);
                     existing.set_has_gas_pointer(true);
 
-                    (*tracker).active_voxels.insert(
-                        ((patch.get_z() * 16 + patch.get_y()) * 16 + patch.get_x()) as usize,
-                    );
+                    (*tracker).active_voxels.insert(voxel_idx);
+                    (*tracker).updated_voxels.insert(voxel_idx);
                 } else if existing.get_has_gas_pointer() && !patch.needs_gas_buffer() {
                     let gas = (*tracker)
                         .gasses
                         .remove(existing.get_gas_pointer() as usize);
                     existing.clear_gas_pointer();
-                    (*tracker).active_voxels.remove(
-                        ((patch.get_z() * 16 + patch.get_y()) * 16 + patch.get_x()) as usize,
-                    );
+                    (*tracker).active_voxels.remove(voxel_idx);
+                    (*tracker).updated_voxels.remove(voxel_idx);
 
                     push_gas_out(
                         &mut world.trackers,
@@ -1196,6 +1338,7 @@ impl GasWorldDaemon {
                 existing.set_packed_volume(patch.get_volume());
 
                 (*tracker).set_voxel(patch.get_x(), patch.get_y(), patch.get_z(), existing);
+                (*tracker).wake_and_neighbors(patch.get_x(), patch.get_y(), patch.get_z());
             }
         }
     }
@@ -1211,7 +1354,9 @@ impl GasWorldDaemon {
         };
 
         unsafe {
-            for i in (*tracker).active_voxels.iter() {
+            let to_tick = std::mem::take(&mut (*tracker).updated_voxels);
+
+            for i in to_tick.iter() {
                 let x = (i & 0xF) as u32;
                 let y = ((i >> 4) & 0xF) as u32;
                 let z = ((i >> 8) & 0xF) as u32;
@@ -1227,15 +1372,6 @@ impl GasWorldDaemon {
                     if (primary_mask & dir.flag()) != 0 {
                         continue;
                     }
-
-                    // We don't want to check half of the adjacent voxels because they'll likely call .mix on the
-                    // current voxel.
-                    // The only case where we want to call .mix on these voxels is if they're WORLD_ATMOSPHERE voxels,
-                    // because those voxels don't tick.
-                    let skippable = match dir {
-                        Direction::Down | Direction::South | Direction::West => true,
-                        Direction::Up | Direction::North | Direction::East => false,
-                    };
 
                     let (adj_tracker, adj_voxel) =
                         match get_relative(&mut self.trackers, tracker, x, y, z, dir) {
@@ -1253,10 +1389,6 @@ impl GasWorldDaemon {
                         continue;
                     }
 
-                    if skippable && !adj_voxel.get_is_atmosphere() {
-                        continue;
-                    }
-
                     let mut secondary_gas = world.get_gasses_fast(adj_tracker, adj_voxel);
 
                     let moved = mix(
@@ -1269,13 +1401,43 @@ impl GasWorldDaemon {
                         &world.gasses,
                     );
 
-                    if moved > 0.1
+                    let (dx, dy, dz) = dir.offset();
+
+                    if moved.abs() > WAKE_THRESHOLD {
+                        (*tracker).updated_voxels.insert(i);
+
+                        let x2 = x as i32 + dx;
+                        let y2 = y as i32 + dy;
+                        let z2 = z as i32 + dz;
+
+                        adj_tracker.wake((x2 & 0xF) as u32, (y2 & 0xF) as u32, (z2 & 0xF) as u32);
+                    }
+
+                    if moved.abs() > 0.1
                         && let Some(gradients) = &mut gradients
                     {
-                        gradients.add_gradient(x, y, z, dir, moved);
+                        gradients.add_gradient(
+                            x,
+                            y,
+                            z,
+                            dx as f32 * moved,
+                            dy as f32 * moved,
+                            dz as f32 * moved,
+                        );
                     }
                 }
             }
+        }
+    }
+
+    pub fn wake_at(&self, x: i32, y: i32, z: i32) {
+        let world = unsafe { &mut *self.world };
+
+        if let Some((tracker, _)) = world.get_tracker_and_voxel(x, y, z) {
+            let lx = (x & 0xF) as u32;
+            let ly = (y & 0xF) as u32;
+            let lz = (z & 0xF) as u32;
+            unsafe { (*tracker).wake_and_neighbors(lx, ly, lz) };
         }
     }
 }
