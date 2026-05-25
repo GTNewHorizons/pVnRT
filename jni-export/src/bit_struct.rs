@@ -128,14 +128,14 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
                 #(#field_attrs)*
                 #[inline]
                 #[doc = #doc1]
-                pub fn #getter(self) -> bool {
+                pub const fn #getter(self) -> bool {
                     (self.0 >> #start) & 1 != 0
                 }
 
                 #(#field_attrs)*
                 #[inline]
                 #[doc = #doc1]
-                pub fn #setter(&mut self, value: bool) {
+                pub const fn #setter(&mut self, value: bool) {
                     if value {
                         self.0 = self.0 | (1 << #start);
                     } else {
@@ -155,14 +155,14 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
                 #(#field_attrs)*
                 #[inline]
                 #[doc = #doc1]
-                pub fn #getter(self) -> #field_ty {
+                pub const fn #getter(self) -> #field_ty {
                     ((self.0 >> #start) & (#mask as #backing)) as #field_ty
                 }
 
                 #(#field_attrs)*
                 #[inline]
                 #[doc = #doc1]
-                pub fn #setter(&mut self, value: #field_ty) {
+                pub const fn #setter(&mut self, value: #field_ty) {
                     self.0 = self.0 & !(((#mask as #backing)) << #start)
                         | (((value as #backing) & (#mask as #backing)) << #start);
                 }
@@ -170,16 +170,44 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
         }
     }
 
-    let debug_fields: Vec<_> = def.fields.iter().map(|field| {
-        let field_name = &field.name;
-        let getter = format_ident!("get_{}", field_name);
-        let name_str = field_name.to_string();
-        quote! {
-            .field(#name_str, &self.#getter())
-        }
-    }).collect();
+    let debug_fields: Vec<_> = def
+        .fields
+        .iter()
+        .map(|field| {
+            let field_name = &field.name;
+            let getter = format_ident!("get_{}", field_name);
+            let name_str = field_name.to_string();
+            quote! {
+                .field(#name_str, &self.#getter())
+            }
+        })
+        .collect();
 
     let name_str = name.to_string();
+
+    let init_args: Vec<_> = def
+        .fields
+        .iter()
+        .map(|field| {
+            let field_ty = &field.ty;
+            let field_name = &field.name;
+            quote! {
+                #field_name: #field_ty
+            }
+        })
+        .collect();
+
+    let init: Vec<_> = def
+        .fields
+        .iter()
+        .map(|field| {
+            let field_name = &field.name;
+            let setter = format_ident!("set_{}", field_name);
+            quote! {
+                value.#setter(#field_name);
+            }
+        })
+        .collect();
 
     quote! {
         #(#attrs)*
@@ -188,17 +216,67 @@ pub fn bit_struct(input: TokenStream) -> TokenStream {
         #vis struct #name(#backing);
 
         impl #name {
+            pub const fn new(#(#init_args),*) -> Self {
+                let mut value: Self = unsafe {MaybeUninit::zeroed().assume_init()};
+                #(#init)*
+                value
+            }
+
             #[inline]
-            pub const fn new(value: #backing) -> Self {
+            pub const fn wrap(value: #backing) -> Self {
                 Self(value)
             }
 
             #[inline]
-            pub fn raw(self) -> #backing {
+            pub const fn raw(self) -> #backing {
                 self.0
             }
 
+            pub const fn to_le_bytes(self) -> [u8; size_of::<#backing>()] {
+                self.raw().to_le_bytes()
+            }
+
+            pub const fn to_be_bytes(self) -> [u8; size_of::<#backing>()] {
+                self.raw().to_be_bytes()
+            }
+
+            pub const fn to_ne_bytes(self) -> [u8; size_of::<#backing>()] {
+                self.raw().to_ne_bytes()
+            }
+
+            pub const fn from_le_bytes(data: [u8; size_of::<#backing>()]) -> Self {
+                Self(<#backing>::from_le_bytes(data))
+            }
+
+            pub const fn from_be_bytes(data: [u8; size_of::<#backing>()]) -> Self {
+                Self(<#backing>::from_be_bytes(data))
+            }
+
+            pub const fn from_ne_bytes(data: [u8; size_of::<#backing>()]) -> Self {
+                Self(<#backing>::from_ne_bytes(data))
+            }
+
             #(#methods)*
+        }
+
+        impl ::std::convert::From<#backing> for #name {
+            fn from(value: #backing) -> Self {
+                Self(value)
+            }
+        }
+
+        impl ::std::convert::From<#name> for #backing {
+            fn from(value: #name) -> Self {
+                value.0
+            }
+        }
+
+        impl ::std::ops::Deref for #name {
+            type Target = #backing;
+
+            fn deref(&self) -> &Self::Target {
+                &self.0
+            }
         }
 
         impl ::std::fmt::Debug for #name {

@@ -6,7 +6,6 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.Blocks;
-import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraftforge.common.util.ForgeDirection;
@@ -35,8 +34,6 @@ public class EBSGasTracker implements Cloneable {
     /// Blocks that want to have [GasAwareBlock#doGasTick(World, int, int, int, EBSGasTracker, GradientBuffer)] called.
     private BooleanArray3D tickingBlocks = new BooleanArray3D(16, 16, 16);
 
-    private NBTTagCompound data;
-
     private final HashSet<EntityPlayerMP> watchingPlayers = new HashSet<>();
 
     private boolean populated = false;
@@ -50,10 +47,6 @@ public class EBSGasTracker implements Cloneable {
         this.ebsZ = ebsZ;
     }
 
-    public void setData(NBTTagCompound data) {
-        this.data = data;
-    }
-
     public void populate() {
         if (!world.getChunkProvider()
             .chunkExists(ebsX, ebsZ)) return;
@@ -62,14 +55,9 @@ public class EBSGasTracker implements Cloneable {
 
         final int Y = this.ebsY * 16;
 
-        HeightMap heightMap = (x, z) -> chunk.getPrecipitationHeight(x, z) - Y;
+        HeightMap heightMap = (x, z) -> chunk.getHeightValue(x, z) - Y;
 
         populate(heightMap);
-
-        if (data != null) {
-            load(data);
-            data = null;
-        }
     }
 
     public void tick() {
@@ -258,8 +246,13 @@ public class EBSGasTracker implements Cloneable {
         return false;
     }
 
-    public void load(NBTTagCompound data) {
-        // TODO
+    public byte[] save() {
+        return GasManager.getGasManager(world).getSimulator().saveEBS(handle);
+    }
+
+    public void load(byte[] gasData) {
+        GasManager.getGasManager(world).getSimulator().loadEBS(handle, gasData);
+        populated = true;
     }
 
     private int getOcclusionMask(World world, int bx, int by, int bz) {

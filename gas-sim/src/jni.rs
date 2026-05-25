@@ -191,6 +191,35 @@ pub unsafe fn add_gas<'local>(
 }
 
 #[jni_export("pvnrt.rust.NativeGasSimulator")]
+pub unsafe fn save_ebs<'local>(
+    env: JNIEnv<'local>,
+    _this: JClass,
+    world: GasWorldDaemon,
+    ebs: u64,
+) -> JPrimitiveArray<'local, i8> {
+    let data = world.save_ebs(Handle::from_raw(ebs));
+    unsafe { slice_to_byte_array(&env, &data) }
+}
+
+#[jni_export("pvnrt.rust.NativeGasSimulator")]
+pub unsafe fn load_ebs<'local>(
+    env: JNIEnv<'local>,
+    _this: JClass,
+    world: GasWorldDaemon,
+    ebs: u64,
+    data: JPrimitiveArray<'local, i8>,
+) {
+    let len = env.get_array_length(&data).unwrap_or(0) as usize;
+    if len == 0 {
+        return;
+    }
+    let mut buf = vec![0i8; len];
+    env.get_byte_array_region(&data, 0, &mut buf).expect("read byte array");
+    let bytes: Vec<u8> = buf.iter().map(|&b| b as u8).collect();
+    world.load_ebs(Handle::from_raw(ebs), &bytes);
+}
+
+#[jni_export("pvnrt.rust.NativeGasSimulator")]
 pub unsafe fn get_voxel<'local>(
     _env: JNIEnv<'local>,
     _this: JClass,

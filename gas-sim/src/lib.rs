@@ -6,6 +6,8 @@
 #![feature(box_as_ptr)]
 #![feature(buf_read_has_data_left)]
 #![feature(portable_simd)]
+#![feature(unsafe_pinned)]
+#![feature(ptr_as_ref_unchecked)]
 
 pub mod array_3d;
 pub mod gas;

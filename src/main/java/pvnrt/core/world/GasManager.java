@@ -1,6 +1,5 @@
 package pvnrt.core.world;
 
-import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
@@ -190,14 +189,14 @@ public class GasManager implements AutoCloseable {
                     tracker.handle = getSimulator().addEBS(chunk.xPosition, ebs.getYLocation() >> 4, chunk.zPosition);
                 }
 
-                tracker.tick();
-
-                NBTTagCompound data = ((EBSExt) ebs).pvnrt$getTrackerData();
+                byte[] data = ((EBSExt) ebs).pvnrt$getTrackerData();
 
                 if (data != null) {
                     ((EBSExt) ebs).pvnrt$setTrackerData(null);
                     tracker.load(data);
                 }
+
+                tracker.tick();
             }
         }
 

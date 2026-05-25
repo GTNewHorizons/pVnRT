@@ -38,12 +38,12 @@ impl BitSet {
 }
 
 #[derive(Debug, Clone)]
-pub struct SimpleSparseSet<T: Default + Clone> {
+pub struct SimpleSparseSet<T> {
     pub free_indices: BitSet,
     pub data: Vec<T>,
 }
 
-impl<T: Default + Clone> SimpleSparseSet<T> {
+impl<T> SimpleSparseSet<T> {
     pub fn new() -> Self {
         Self::with_capacity(0)
     }
@@ -77,7 +77,13 @@ impl<T: Default + Clone> SimpleSparseSet<T> {
         }
     }
 
+    pub fn replace(&mut self, index: usize, value: T) -> T {
+        std::mem::replace(&mut self.data[index], value)
+    }
+}
+
+impl<T: Default> SimpleSparseSet<T> {
     pub fn remove(&mut self, index: usize) -> T {
-        std::mem::replace(&mut self.data[index], Default::default())
+        self.replace(index, Default::default())
     }
 }

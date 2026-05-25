@@ -3,6 +3,7 @@ package pvnrt.core.world;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+import net.minecraftforge.common.util.Constants.NBT;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -25,12 +26,18 @@ public class GasDataManager implements DataManager, SubChunkDataManager {
 
     @Override
     public void writeSubChunkToNBT(Chunk chunk, ExtendedBlockStorage subChunk, NBTTagCompound nbt) {
-        // TODO
+        EBSGasTracker tracker = ((EBSExt) subChunk).pvnrt$getGasTracker();
+        if (tracker == null) return;
+
+        byte[] data = tracker.save();
+        nbt.setByteArray("gasData", data);
     }
 
     @Override
     public void readSubChunkFromNBT(Chunk chunk, ExtendedBlockStorage subChunk, NBTTagCompound nbt) {
-        ((EBSExt) subChunk).pvnrt$setTrackerData((NBTTagCompound) nbt.copy());
+        if (nbt.hasKey("gasData", NBT.TAG_BYTE_ARRAY)) {
+            ((EBSExt) subChunk).pvnrt$setTrackerData(nbt.getByteArray("gasData"));
+        }
     }
 
     @Override
@@ -52,7 +59,7 @@ public class GasDataManager implements DataManager, SubChunkDataManager {
 
     @Override
     public @NotNull String uninstallMessage() {
-        return "Gas information will be lost.";
+        return "Gasses will be lost.";
     }
 
     @Override

@@ -48,11 +48,11 @@ public class NativeGasSimulator implements AutoCloseable {
         if (daemon != 0) {
             free(daemon);
             daemon = 0;
-            try {
-                out.close();
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
+//            try {
+//                out.close();
+//            } catch (IOException e) {
+//                throw new RuntimeException(e);
+//            }
         }
     }
 
@@ -136,6 +136,14 @@ public class NativeGasSimulator implements AutoCloseable {
         return mix_gas(daemon, x1, y1, z1, x2, y2, z2, pressureBias, checkValve);
     }
 
+    public byte[] saveEBS(long ebs) {
+        return save_ebs(daemon, ebs);
+    }
+
+    public void loadEBS(long ebs, byte[] data) {
+        load_ebs(daemon, ebs, data);
+    }
+
     private static native long init(ByteBuffer gasInfo, ByteBuffer atmoBuffer);
 
     private static native void free(long world);
@@ -156,4 +164,8 @@ public class NativeGasSimulator implements AutoCloseable {
 
     private static native float mix_gas(long world, int x1, int y1, int z1, int x2, int y2, int z2, float pressureBias,
         boolean checkValve);
+
+    private static native byte[] save_ebs(long world, long ebs);
+
+    private static native void load_ebs(long world, long ebs, byte[] data);
 }

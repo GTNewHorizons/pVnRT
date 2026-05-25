@@ -89,7 +89,7 @@ fn main() {
         let mut patches = Vec::new();
 
         for _ in 0..count as usize {
-            patches.push(VoxelPatch::new(read_u32(data, &mut i)));
+            patches.push(VoxelPatch::from(read_u32(data, &mut i)));
         }
 
         let ebs = world.add_ebs(x, y, z);
