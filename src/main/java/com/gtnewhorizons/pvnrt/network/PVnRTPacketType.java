@@ -3,6 +3,7 @@ package com.gtnewhorizons.pvnrt.network;
 public enum PVnRTPacketType {
 
     GasFlows(new GasFlowsCodec()),
+    GasReading(new GasReadingCodec()),
     //
     ;
 

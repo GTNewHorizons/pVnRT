@@ -2,6 +2,8 @@ package com.gtnewhorizons.pvnrt;
 
 import static com.gtnewhorizons.pvnrt.thermo.GasUnits.GAS_CONSTANT;
 
+import net.minecraft.util.StatCollector;
+
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 
@@ -82,6 +84,18 @@ public class Gas implements Registrable {
 
     public ObjectName getId() {
         return registryKey.getKey();
+    }
+
+    /// The lang key for this gas's name: `gas.<domain>.<path>.name`, with slashes in the path replaced by periods.
+    public @NotNull String getUnlocalizedName() {
+        ObjectName id = getId();
+
+        return "gas." + id.domain() + "." + id.path().replace('/', '.') + ".name";
+    }
+
+    /// This gas's name in the current language, or its lang key if it has no translation.
+    public @NotNull String getLocalizedName() {
+        return StatCollector.translateToLocal(getUnlocalizedName());
     }
 
     /// `√a(T)` for this species, in √(Pa·m⁶/mol²). Mixtures combine these linearly.

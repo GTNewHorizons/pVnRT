@@ -28,4 +28,20 @@ public final class Sections {
     public static @Nullable GasSection getSection(@Nullable ExtendedBlockStorage ebs) {
         return ebs == null ? null : ((GasEBSExt) ebs).pvnrt$getGasSection();
     }
+
+    /// The volume holding the voxel at these block coordinates, or null if its chunk isn't loaded, its section has no
+    /// volumes, or the voxel can't hold gas.
+    public static @Nullable GasVolume getVolume(@NotNull ChunkProviderServer provider, int x, int y, int z) {
+        Chunk chunk = getLoadedChunk(provider, x >> 4, z >> 4);
+
+        if (chunk == null) return null;
+
+        GasSection section = getSection(getStorage(chunk, y >> 4));
+
+        if (section == null) return null;
+
+        int volumeId = section.voxelVolumeIds[(y & 15) << 8 | (z & 15) << 4 | (x & 15)];
+
+        return volumeId == 0 ? null : section.volumes.get(volumeId - 1);
+    }
 }
