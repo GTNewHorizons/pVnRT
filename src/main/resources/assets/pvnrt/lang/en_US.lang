@@ -1,0 +1,12 @@
+item.pvnrt.gas_analyzer.name=Gas Analyzer
+
+gas.pvnrt.nitrogen.name=Nitrogen
+gas.pvnrt.oxygen.name=Oxygen
+gas.pvnrt.argon.name=Argon
+gas.pvnrt.carbon-dioxide.name=Carbon Dioxide
+gas.pvnrt.water.name=Water Vapour
+gas.pvnrt.hydrogen.name=Hydrogen
+gas.pvnrt.helium.name=Helium
+gas.pvnrt.methane.name=Methane
+gas.pvnrt.carbon-monoxide.name=Carbon Monoxide
+gas.pvnrt.sulfur-dioxide.name=Sulfur Dioxide

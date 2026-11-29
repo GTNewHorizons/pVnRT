@@ -14,6 +14,7 @@ public class CommonProxy {
 
     public void preInit(FMLPreInitializationEvent event) {
         Gases.init();
+        PVnRTItems.init();
         NetworkChannel.init();
     }
 
