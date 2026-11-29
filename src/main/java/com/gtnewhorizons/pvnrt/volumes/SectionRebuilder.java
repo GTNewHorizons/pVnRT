@@ -12,6 +12,7 @@ import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
@@ -23,17 +24,22 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 /// empty, so neighbouring gas rushes in. A volume filled in completely has its gas vented at its old block, into the
 /// gas beside it, once the section is linked again. A section that's new, because a block was placed somewhere
 /// Minecraft had no section, starts full of the world's air.
+///
+/// A rebuild that would join volumes at very different pressures is held instead, so the gas rushes through the gap;
+/// see [PressureHolds].
 public final class SectionRebuilder {
 
     private SectionRebuilder() { }
 
-    /// Rebuilds the given sections of one chunk and relinks them. If any of them is new, the column's highest section
-    /// may have changed, which changes which missing sections count as sky, so the whole chunk is relinked instead.
-    /// Requirement: called on the server thread outside the gas tick, for a loaded, linked chunk.
-    public static void rebuild(@NotNull GasWorldState state, @NotNull WorldServer world, @NotNull Chunk chunk,
-                               @NotNull IntSet sectionYs) {
+    /// Rebuilds the given sections of one chunk and relinks them, returning the Ys of the sections that were held
+    /// instead. If any of them is new, the column's highest section may have changed, which changes which missing
+    /// sections count as sky, so the whole chunk is relinked instead, and nothing is held. Requirement: called on the
+    /// server thread outside the gas tick, for a loaded, linked chunk.
+    public static @NotNull IntSet rebuild(@NotNull GasWorldState state, @NotNull WorldServer world,
+                                          @NotNull Chunk chunk, @NotNull IntSet sectionYs) {
         boolean relinkChunk = hasNewSection(chunk, sectionYs);
         ObjectArrayList<DisplacedGas> displaced = new ObjectArrayList<>();
+        IntOpenHashSet held = new IntOpenHashSet();
 
         if (relinkChunk) {
             ChunkLinker.unlink(state, world.theChunkProviderServer, chunk);
@@ -45,12 +51,24 @@ public final class SectionRebuilder {
             if (ebs == null) continue;
 
             GasSection old = Sections.getSection(ebs);
+            SectionPos position = new SectionPos(chunk.xPosition, y, chunk.zPosition);
+            GasSection rebuilt = new GasSection();
+
+            SectionVolumeAllocator.allocateVolumes(world, chunk.xPosition, y, chunk.zPosition, ebs, rebuilt);
 
             if (!relinkChunk && old != null) {
+                ObjectArrayList<PressureHolds.Split> splits = PressureHolds.findSplits(old, rebuilt);
+
+                if (!splits.isEmpty()) {
+                    PressureHolds.hold(state.network, old, position, splits);
+                    held.add(y);
+                    continue;
+                }
+
                 state.network.removeSection(old);
             }
 
-            GasSection rebuilt = rebuildSection(world, state.atmosphere, chunk, y, ebs, old, displaced);
+            fill(rebuilt, state.atmosphere, position, old, displaced);
 
             ((GasEBSExt) ebs).pvnrt$setGasSection(rebuilt);
 
@@ -66,6 +84,8 @@ public final class SectionRebuilder {
         for (DisplacedGas gas : displaced) {
             state.vent(world.theChunkProviderServer, gas.x(), gas.y(), gas.z(), gas.mixture());
         }
+
+        return held;
     }
 
     /// Gas from a volume whose blocks were all filled in, and one of the blocks it was in.
@@ -82,25 +102,20 @@ public final class SectionRebuilder {
         return false;
     }
 
-    private static GasSection rebuildSection(WorldServer world, Atmosphere atmosphere, Chunk chunk, int y,
-                                             ExtendedBlockStorage ebs, @Nullable GasSection old,
-                                             ObjectArrayList<DisplacedGas> displaced) {
-        GasSection rebuilt = new GasSection();
-
-        SectionVolumeAllocator.allocateVolumes(world, chunk.xPosition, y, chunk.zPosition, ebs, rebuilt);
-
+    /// Fills a freshly allocated section: with the world's air if it's new, or with the old section's gas otherwise.
+    private static void fill(GasSection rebuilt, Atmosphere atmosphere, SectionPos position, @Nullable GasSection old,
+                             ObjectArrayList<DisplacedGas> displaced) {
         if (old == null) {
-            rebuilt.fillWithAir(atmosphere, new SectionPos(chunk.xPosition, y, chunk.zPosition));
-        } else {
-            for (GasSection.StoredGas stored : redistribute(old, rebuilt)) {
-                int voxel = stored.voxel();
-
-                displaced.add(new DisplacedGas(chunk.xPosition * 16 + (voxel & 15), y * 16 + (voxel >> 8),
-                    chunk.zPosition * 16 + (voxel >> 4 & 15), stored.mixture()));
-            }
+            rebuilt.fillWithAir(atmosphere, position);
+            return;
         }
 
-        return rebuilt;
+        for (GasSection.StoredGas stored : redistribute(old, rebuilt)) {
+            int voxel = stored.voxel();
+
+            displaced.add(new DisplacedGas(position.chunkX() * 16 + (voxel & 15), position.sectionY() * 16 + (voxel >> 8),
+                position.chunkZ() * 16 + (voxel >> 4 & 15), stored.mixture()));
+        }
     }
 
     /// Moves the old section's gas into the rebuilt one. See the class docs for how it's shared out. Returns the gas of

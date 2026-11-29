@@ -1,4 +1,6 @@
 item.pvnrt.gas_analyzer.name=Gas Analyzer
+tile.pvnrt.test_pipe.name=Test Pipe
+tile.pvnrt.test_fan.name=Test Fan
 
 gas.pvnrt.nitrogen.name=Nitrogen
 gas.pvnrt.oxygen.name=Oxygen

@@ -2,6 +2,7 @@ package com.gtnewhorizons.pvnrt.network;
 
 import com.gtnewhorizons.pvnrt.client.ClientGasFlows;
 import com.gtnewhorizons.pvnrt.flow.VisibleFlow;
+import com.gtnewhorizons.pvnrt.flow.VisibleHole;
 import com.gtnewhorizons.pvnrt.network.GasFlowsCodec.GasFlowsPacket;
 import com.gtnewhorizons.pvnrt.volumes.SectionPos;
 
@@ -12,8 +13,9 @@ import io.netty.channel.ChannelHandlerContext;
 public class GasFlowsCodec implements PacketCodec<GasFlowsPacket> {
 
     private static final VisibleFlow[] NO_FLOWS = new VisibleFlow[0];
+    private static final VisibleHole[] NO_HOLES = new VisibleHole[0];
 
-    public record GasFlowsPacket(int dimension, VisibleFlow[] flows) implements PVnRTPacket {
+    public record GasFlowsPacket(int dimension, VisibleFlow[] flows, VisibleHole[] holes) implements PVnRTPacket {
 
         @Override
         public PVnRTPacketType packetType() {
@@ -25,13 +27,16 @@ public class GasFlowsCodec implements PacketCodec<GasFlowsPacket> {
     public GasFlowsPacket decode(ChannelHandlerContext context, PVnRTPacketBuffer buf) {
         int dimension = buf.readInt();
 
-        return new GasFlowsPacket(dimension, buf.readArray(NO_FLOWS, GasFlowsCodec::readFlow));
+        VisibleFlow[] flows = buf.readArray(NO_FLOWS, GasFlowsCodec::readFlow);
+
+        return new GasFlowsPacket(dimension, flows, buf.readArray(NO_HOLES, GasFlowsCodec::readHole));
     }
 
     @Override
     public void encode(ChannelHandlerContext context, GasFlowsPacket packet, PVnRTPacketBuffer buf) {
         buf.writeInt(packet.dimension());
         buf.writeArray(packet.flows(), GasFlowsCodec::writeFlow);
+        buf.writeArray(packet.holes(), GasFlowsCodec::writeHole);
     }
 
     @Override
@@ -53,6 +58,20 @@ public class GasFlowsCodec implements PacketCodec<GasFlowsPacket> {
 
         buf.writeFloat(flow.velocity());
         buf.writeInt(flow.color());
+    }
+
+    private static void writeHole(PVnRTPacketBuffer buf, VisibleHole hole) {
+        buf.writeInt(hole.x());
+        buf.writeInt(hole.y());
+        buf.writeInt(hole.z());
+        buf.writeByte(hole.side());
+        buf.writeFloat(hole.velocity());
+        buf.writeInt(hole.color());
+    }
+
+    private static VisibleHole readHole(PVnRTPacketBuffer buf) {
+        return new VisibleHole(buf.readInt(), buf.readInt(), buf.readInt(), buf.readByte(), buf.readFloat(),
+            buf.readInt());
     }
 
     private static VisibleFlow readFlow(PVnRTPacketBuffer buf) {

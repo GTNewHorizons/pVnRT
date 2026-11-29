@@ -3,6 +3,7 @@ package com.gtnewhorizons.pvnrt;
 import com.falsepattern.chunk.api.DataManager;
 import com.falsepattern.chunk.api.DataRegistry;
 import com.gtnewhorizons.pvnrt.command.GasCommand;
+import com.gtnewhorizons.pvnrt.devtools.DevBlocks;
 import com.gtnewhorizons.pvnrt.network.NetworkChannel;
 import com.gtnewhorizons.pvnrt.volumes.GasVolumeDataManager;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
@@ -15,6 +16,10 @@ public class CommonProxy {
     public void preInit(FMLPreInitializationEvent event) {
         Gases.init();
         PVnRTItems.init();
+
+        if (DevEnvironment.IS_DEV) {
+            DevBlocks.init();
+        }
         NetworkChannel.init();
     }
 

@@ -20,6 +20,10 @@ public class GasSection {
     /// is in the world, which is after it has been read, so loaded gas waits here until [#placeStoredGas].
     public final ObjectArrayList<StoredGas> storedGas = new ObjectArrayList<>();
 
+    /// While the section is held, the temporary links between volumes that a block change has joined but whose pressures
+    /// haven't evened out yet. Empty otherwise. Never saved or copied. See [PressureHolds].
+    public final ObjectArrayList<VolumeBorder> holeLinks = new ObjectArrayList<>();
+
     /// A saved volume's gas, with a voxel the volume contained when it was saved.
     public record StoredGas(short voxel, @NotNull GasMixture mixture) {
 

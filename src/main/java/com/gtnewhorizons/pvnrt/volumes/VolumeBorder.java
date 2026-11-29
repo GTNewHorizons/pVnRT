@@ -29,6 +29,9 @@ public class VolumeBorder {
     private final @Nullable SectionPos position;
     private final @Nullable ForgeDirection side;
 
+    /// For the temporary links of a held section, the hole gas passes through. See [PressureHolds].
+    private @Nullable HoleSite hole;
+
     /// The last tick this border's flows were computed on, so a border shared by two awake volumes is only computed
     /// once. Owned by [NetworkTick].
     long lastComputedTick = -1;
@@ -93,6 +96,15 @@ public class VolumeBorder {
     /// for borders that aren't on a section face.
     public @Nullable ForgeDirection getSide() {
         return side;
+    }
+
+    /// The hole a held section's temporary link passes through, or null for every other border.
+    public @Nullable HoleSite getHole() {
+        return hole;
+    }
+
+    void setHole(@NotNull HoleSite hole) {
+        this.hole = hole;
     }
 
     /// One 64-voxel word of the border's shared face mask, indexed like [GasVolume#sideMasks]. Requirement: the border

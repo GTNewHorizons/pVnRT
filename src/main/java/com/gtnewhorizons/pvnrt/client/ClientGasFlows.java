@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import com.gtnewhorizon.gtnhlib.eventbus.EventBusSubscriber;
 import com.gtnewhorizons.pvnrt.api.GasAwareBlock;
 import com.gtnewhorizons.pvnrt.flow.VisibleFlow;
+import com.gtnewhorizons.pvnrt.flow.VisibleHole;
 import com.gtnewhorizons.pvnrt.network.GasFlowsCodec.GasFlowsPacket;
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
@@ -32,6 +33,15 @@ public final class ClientGasFlows {
     private static final double SPAWN_RATE = 0.02;
 
     private static final int MAX_PER_FLOW = 4;
+
+    /// Particles per tick for each m/s through a hole, how many a hole may spawn per tick, and how fast they may look.
+    /// Holes get more and faster particles than ordinary flows, since they're short, violent releases.
+    private static final double HOLE_SPAWN_RATE = 0.5;
+    private static final int MAX_PER_HOLE = 10;
+    private static final double MAX_HOLE_SPEED = 16;
+
+    /// How far behind a hole, in blocks, its particles start.
+    private static final double HOLE_UPSTREAM = 1.5;
     private static final int MAX_PER_TICK = 200;
 
     /// How far upstream, in blocks, particles start, and how far past the border they travel.
@@ -79,6 +89,12 @@ public final class ClientGasFlows {
         if (settingScale == 0) return;
 
         int budget = MAX_PER_TICK;
+
+        for (VisibleHole hole : packet.holes()) {
+            budget -= spawnHoleParticles(mc, hole, settingScale, budget);
+
+            if (budget <= 0) return;
+        }
 
         for (VisibleFlow flow : packet.flows()) {
             budget -= spawnParticles(mc, flow, settingScale, budget);
@@ -140,6 +156,40 @@ public final class ClientGasFlows {
 
         mc.effectRenderer.addEffect(new GasFlowParticle(mc.theWorld, startX, startY, startZ,
             dirX * speed, dirY * speed, dirZ * speed, flow.color(), maxAge));
+    }
+
+    /// Spawns this tick's particles for gas rushing through a hole: a jet starting just behind the hole and shooting out
+    /// the other side, faster than ordinary flows are allowed to look. Returns how many were spawned.
+    private static int spawnHoleParticles(Minecraft mc, VisibleHole hole, double settingScale, int budget) {
+        double rate = Math.abs(hole.velocity()) * HOLE_SPAWN_RATE * settingScale;
+        int count = (int) rate + (RANDOM.nextDouble() < rate % 1 ? 1 : 0);
+
+        count = Math.min(count, Math.min(MAX_PER_HOLE, budget));
+
+        ForgeDirection side = hole.getSide();
+        int direction = hole.velocity() > 0 ? 1 : -1;
+        double speed = Math.max(MIN_VISUAL_SPEED, Math.min(MAX_HOLE_SPEED, Math.abs(hole.velocity()))) / 20;
+        double dirX = side.offsetX * direction;
+        double dirY = side.offsetY * direction;
+        double dirZ = side.offsetZ * direction;
+
+        for (int i = 0; i < count; i++) {
+            double upstream = RANDOM.nextDouble() * HOLE_UPSTREAM;
+            double startX = hole.x() + 0.5 + jitter(side.offsetX) - dirX * upstream;
+            double startY = hole.y() + 0.5 + jitter(side.offsetY) - dirY * upstream;
+            double startZ = hole.z() + 0.5 + jitter(side.offsetZ) - dirZ * upstream;
+            int maxAge = (int) Math.max(1, (upstream + RANDOM.nextDouble() * DOWNSTREAM) / speed);
+
+            mc.effectRenderer.addEffect(new GasFlowParticle(mc.theWorld, startX, startY, startZ, dirX * speed,
+                dirY * speed, dirZ * speed, hole.color(), maxAge));
+        }
+
+        return count;
+    }
+
+    /// A random offset across the hole, or none along the direction of flow.
+    private static double jitter(int alongFlow) {
+        return alongFlow == 0 ? (RANDOM.nextDouble() - 0.5) * 0.9 : 0;
     }
 
     /// The index of the `n`th set bit in the face mask.

@@ -5,10 +5,8 @@ import javax.annotation.Nonnegative;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 
-import com.gtnewhorizons.pvnrt.Gas;
-
-/// Per-tick exchange rates between two touching mixtures: bulk flow driven by pressure, diffusion of each species
-/// driven by concentration, heat conduction driven by temperature, and the work a pump does compressing gas.
+/// Per-tick exchange rates between two touching mixtures: bulk flow driven by pressure, mixing as air churns through an
+/// opening, heat conduction through a wall, and the work a pump does compressing gas.
 ///
 /// Every rate is capped to a fraction of what would bring the pair into balance, split between the volume's
 /// neighbours, so a tiny pocket next to a large volume settles instead of oscillating. Callers should compute every
@@ -23,25 +21,19 @@ public final class GasFlow {
     /// Micromoles per pascal of pressure difference, per m² of opening, per tick.
     public static final double BULK_CONDUCTANCE = 400;
 
-    /// Micromoles per (micromole/litre) of concentration difference, per m² of opening, per tick, for a species as
-    /// heavy as [#REFERENCE_MOLAR_MASS]. Lighter species diffuse faster, scaling with `1/√M`.
-    public static final double DIFFUSION_CONDUCTANCE = 0.5;
-
-    /// kg/mol. Roughly air.
-    public static final double REFERENCE_MOLAR_MASS = 0.029;
-
-    /// Watts per kelvin of temperature difference, per m² of opening: how readily heat crosses an opening between two
-    /// bodies of gas.
-    public static final double OPENING_HEAT_TRANSFER = 10;
+    /// Litres of gas each side of an opening swaps with the other per m² per tick, as air churns through it: about
+    /// 0.4 m/s of air each way. Two halves of a room split by a section boundary even out in seconds, as a real room's air
+    /// would. This stands in for convection; molecular diffusion is far too slow to matter at this scale.
+    public static final double MIXING_RATE = 20;
 
     private static final double TICKS_PER_SECOND = 20;
 
     /// The fraction of the way to balance a single exchange may go in one tick. Requirement: at most 0.5, since bulk flow
-    /// and diffusion may each take this fraction of a mixture (see [#getOutflowBudget]).
+    /// and mixing may each take this fraction of a mixture (see [#getOutflowBudget]).
     public static final double RELAXATION = 0.5;
 
     /// The most of `amount` micromoles that one border may take out of a mixture in one tick, for one kind of flow.
-    /// Bulk flow and diffusion each stay within this, so together they never take more than the mixture holds, whatever
+    /// Bulk flow and mixing each stay within this, so together they never take more than the mixture holds, whatever
     /// order the flows are applied in. Requirement: `neighbourCount` is at least the mixture's own neighbour count.
     @Contract(pure = true)
     public static long getOutflowBudget(@Nonnegative long amount, @Nonnegative int neighbourCount) {
@@ -63,20 +55,25 @@ public final class GasFlow {
         return Math.round(clampTowards(flow, limit));
     }
 
-    /// Micromoles of `gas` to diffuse this tick. Apply with [GasMixture#transferSpecies].
+    /// Micromoles each side of an opening swaps with the other this tick as air churns through it. The same amount goes
+    /// each way, so no net gas moves and pressure is left to [#getBulkFlow]; what does change is that each side gets
+    /// some of the other's gas, evening out temperature and composition. Zero if either side is empty.
+    ///
+    /// The exchange is [#MIXING_RATE] litres per m² of the lower-density side's gas, capped so it never goes more than
+    /// [#RELAXATION] of the way to fully mixed in one tick.
     @Contract(pure = true)
-    public static long getDiffusion(@NotNull GasMixture first, @NotNull GasMixture second, @NotNull Gas gas,
-                                    @Nonnegative double area, @Nonnegative int neighbourCount) {
-        double firstConcentration = (double) first.getAmount(gas) / first.getVolume();
-        double secondConcentration = (double) second.getAmount(gas) / second.getVolume();
-        double concentrationDifference = firstConcentration - secondConcentration;
+    public static long getMixingExchange(@NotNull GasMixture first, @NotNull GasMixture second,
+                                         @Nonnegative double area, @Nonnegative int neighbourCount) {
+        if (first.isEmpty() || second.isEmpty()) return 0;
 
-        double balancingAmount = concentrationDifference / (1.0 / first.getVolume() + 1.0 / second.getVolume());
+        double firstAmount = first.getTotalAmount();
+        double secondAmount = second.getTotalAmount();
+        double density = Math.min(firstAmount / first.getVolume(), secondAmount / second.getVolume());
 
-        double speed = Math.sqrt(REFERENCE_MOLAR_MASS / gas.getMolarMass());
-        double flow = DIFFUSION_CONDUCTANCE * speed * area * concentrationDifference;
+        double exchange = MIXING_RATE * area * density;
+        double fullyMixed = 1 / (1 / firstAmount + 1 / secondAmount);
 
-        return Math.round(clampTowards(flow, getLimit(balancingAmount, neighbourCount)));
+        return Math.round(Math.min(exchange, getLimit(fullyMixed, neighbourCount)));
     }
 
     /// Millijoules of heat to conduct this tick through `conductance` watts per kelvin. Apply with

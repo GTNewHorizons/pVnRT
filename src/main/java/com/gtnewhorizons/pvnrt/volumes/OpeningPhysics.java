@@ -10,7 +10,7 @@ import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 import com.gtnewhorizons.pvnrt.thermo.GasUnits;
 
 /// An opening gas passes freely through, like the shared faces between two sections or a duct joining two machines:
-/// bulk flow driven by pressure, diffusion of each gas driven by concentration, and heat conduction.
+/// bulk flow driven by pressure, and mixing as air churns through it, which evens out temperature and composition.
 public class OpeningPhysics implements BorderPhysics {
 
     private final double area;
@@ -26,8 +26,8 @@ public class OpeningPhysics implements BorderPhysics {
     }
 
     /// Balanced when pressure, temperature and each gas's concentration match: see [BorderPhysics#SLEEP_THRESHOLD].
-    /// Depends only on the two mixtures, not on how fast gas moves between them, so slow processes like diffusion still
-    /// run to completion, and relative per gas, so trace gases like pollutants keep spreading.
+    /// Depends only on the two mixtures, not on how fast gas moves between them, so slow processes still run to
+    /// completion, and relative per gas, so trace gases like pollutants keep spreading.
     @Override
     public boolean isBalanced(@NotNull VolumeBorder border) {
         GasMixture first = border.getFirst().mixture;
@@ -60,9 +60,7 @@ public class OpeningPhysics implements BorderPhysics {
         if (first.isEmpty() && second.isEmpty()) return;
 
         addBulkFlow(border, first, second, neighbourCount);
-        addDiffusion(border, first, second, neighbourCount);
-
-        border.addEnergy(GasFlow.getHeatFlow(first, second, GasFlow.OPENING_HEAT_TRANSFER * area, neighbourCount));
+        addMixing(border, first, second, neighbourCount);
     }
 
     /// Micromoles per litre.
@@ -78,33 +76,45 @@ public class OpeningPhysics implements BorderPhysics {
         BulkTransfer.move(border, flow > 0 ? first : second, Long.signum(flow), Math.abs(flow), neighbourCount);
     }
 
-    private void addDiffusion(VolumeBorder border, GasMixture first, GasMixture second, int neighbourCount) {
+    /// Adds the net effect of swapping [GasFlow#getMixingExchange] micromoles each way: each gas moves by the exchange
+    /// times the difference in its mole fraction, and energy by the exchange times the difference in molar enthalpy.
+    /// That's the same as moving the gas both ways, but sides that already match come out at exactly zero, so mixing
+    /// never keeps a settled border awake with rounding noise.
+    private void addMixing(VolumeBorder border, GasMixture first, GasMixture second, int neighbourCount) {
+        long exchange = GasFlow.getMixingExchange(first, second, area, neighbourCount);
+
+        if (exchange == 0) return;
+
         for (int i = 0; i < first.getSpeciesCount(); i++) {
-            addSpeciesDiffusion(border, first.getGas(i), first, second, neighbourCount);
+            addSpeciesMixing(border, first.getGas(i), first, second, exchange, neighbourCount);
         }
 
         for (int i = 0; i < second.getSpeciesCount(); i++) {
             Gas gas = second.getGas(i);
 
             if (first.getAmount(gas) == 0) {
-                addSpeciesDiffusion(border, gas, first, second, neighbourCount);
+                addSpeciesMixing(border, gas, first, second, exchange, neighbourCount);
             }
         }
+
+        double enthalpyDifference = first.getMolarEnthalpy() - second.getMolarEnthalpy();
+
+        border.addEnergy(GasUnits.toMillijoules(GasUnits.toMoles(exchange) * enthalpyDifference));
     }
 
-    private void addSpeciesDiffusion(VolumeBorder border, Gas gas, GasMixture first, GasMixture second,
-                                     int neighbourCount) {
-        long flow = GasFlow.getDiffusion(first, second, gas, area, neighbourCount);
+    private static void addSpeciesMixing(VolumeBorder border, Gas gas, GasMixture first, GasMixture second,
+                                         long exchange, int neighbourCount) {
+        double fractionDifference = (double) first.getAmount(gas) / first.getTotalAmount()
+            - (double) second.getAmount(gas) / second.getTotalAmount();
+        long net = Math.round(exchange * fractionDifference);
 
-        if (flow == 0) return;
+        if (net == 0) return;
 
-        GasMixture source = flow > 0 ? first : second;
-        long sign = Long.signum(flow);
-        long amount = Math.min(Math.abs(flow), GasFlow.getOutflowBudget(source.getAmount(gas), neighbourCount));
+        GasMixture source = net > 0 ? first : second;
+        long amount = Math.min(Math.abs(net), GasFlow.getOutflowBudget(source.getAmount(gas), neighbourCount));
 
-        if (amount == 0) return;
-
-        border.addFlow(gas, sign * amount);
-        border.addEnergy(sign * GasUnits.toMillijoules(GasUnits.toMoles(amount) * source.getSpeciesMolarEnergy(gas)));
+        if (amount > 0) {
+            border.addFlow(gas, Long.signum(net) * amount);
+        }
     }
 }

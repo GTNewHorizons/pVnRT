@@ -15,6 +15,7 @@ import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 import com.gtnewhorizons.pvnrt.thermo.GasUnits;
 import com.gtnewhorizons.pvnrt.volumes.GasSection;
 import com.gtnewhorizons.pvnrt.volumes.GasVolume;
+import com.gtnewhorizons.pvnrt.volumes.HoleSite;
 import com.gtnewhorizons.pvnrt.volumes.OpeningPhysics;
 import com.gtnewhorizons.pvnrt.volumes.SectionPos;
 import com.gtnewhorizons.pvnrt.volumes.Sections;
@@ -40,8 +41,10 @@ public final class FlowSync {
     public static final double MIN_SPEED = 0.01;
 
     private static final VisibleFlow[] NO_FLOWS = new VisibleFlow[0];
+    private static final VisibleHole[] NO_HOLES = new VisibleHole[0];
 
-    private static final ObjectArrayList<VisibleFlow> SCRATCH = new ObjectArrayList<>();
+    private static final ObjectArrayList<VisibleFlow> FLOWS = new ObjectArrayList<>();
+    private static final ObjectArrayList<VisibleHole> HOLES = new ObjectArrayList<>();
 
     /// Sends the world's players their nearby flows, every [#SYNC_INTERVAL] ticks.
     public static void onServerTick(@NotNull WorldServer world, int tickCounter) {
@@ -50,14 +53,13 @@ public final class FlowSync {
         for (EntityPlayer entity : world.playerEntities) {
             if (!(entity instanceof EntityPlayerMP player)) continue;
 
-            VisibleFlow[] flows = collectFlows(world, getSection(player));
-
-            NetworkChannel.CHANNEL.sendToPlayer(new GasFlowsPacket(world.provider.dimensionId, flows), player);
+            NetworkChannel.CHANNEL.sendToPlayer(collectFlows(world, getSection(player)), player);
         }
     }
 
-    private static VisibleFlow[] collectFlows(WorldServer world, SectionPos center) {
-        SCRATCH.clear();
+    private static GasFlowsPacket collectFlows(WorldServer world, SectionPos center) {
+        FLOWS.clear();
+        HOLES.clear();
 
         for (int dx = -RADIUS; dx <= RADIUS; dx++) {
             for (int dz = -RADIUS; dz <= RADIUS; dz++) {
@@ -76,36 +78,72 @@ public final class FlowSync {
             }
         }
 
-        VisibleFlow[] flows = SCRATCH.isEmpty() ? NO_FLOWS : SCRATCH.toArray(NO_FLOWS);
+        GasFlowsPacket packet = new GasFlowsPacket(world.provider.dimensionId, FLOWS.toArray(NO_FLOWS),
+            HOLES.toArray(NO_HOLES));
 
-        SCRATCH.clear();
+        FLOWS.clear();
+        HOLES.clear();
 
-        return flows;
+        return packet;
     }
 
-    /// Adds the flows across the section's borders. Each border is added by its first volume's section, unless that
-    /// section is out of range, so borders on the edge of the range are still sent once.
+    /// Adds the flows across the section's borders. Each border on a section face is added by its first volume's
+    /// section, unless that section is out of range, so borders on the edge of the range are still sent once. Holes are
+    /// inside one section, so they're added by their first volume.
     private static void collectFlows(GasSection section, SectionPos center) {
         for (GasVolume volume : section.volumes) {
             for (VolumeBorder border : volume.borders) {
+                if (border.getHole() != null) {
+                    if (border.getFirst() == volume) {
+                        addHole(border);
+                    }
+
+                    continue;
+                }
+
                 SectionPos position = border.getPosition();
 
                 if (position == null) continue;
                 if (border.getFirst() != volume && position.isWithin(center, RADIUS)) continue;
 
-                VisibleFlow flow = toVisibleFlow(border);
-
-                if (flow != null) {
-                    SCRATCH.add(flow);
-                }
+                addFlow(border, position);
             }
         }
     }
 
-    /// The border's smoothed bulk flow as seen by players, or null if it's too slow or too faint to show, or isn't an
-    /// opening on a section face. The speed is the flow rate divided by the source gas's molar density and the opening's
-    /// area: `v = ṅ / (ρ·A)`.
-    private static @Nullable VisibleFlow toVisibleFlow(VolumeBorder border) {
+    private static void addFlow(VolumeBorder border, SectionPos position) {
+        Appearance appearance = getAppearance(border);
+
+        if (appearance == null) return;
+
+        long[] faces = new long[4];
+
+        for (int word = 0; word < faces.length; word++) {
+            faces[word] = border.getFaceBits(word);
+        }
+
+        FLOWS.add(new VisibleFlow(position, border.getSide().ordinal(), faces, appearance.velocity(),
+            appearance.color()));
+    }
+
+    private static void addHole(VolumeBorder border) {
+        Appearance appearance = getAppearance(border);
+
+        if (appearance == null) return;
+
+        HoleSite hole = border.getHole();
+
+        HOLES.add(new VisibleHole(hole.x(), hole.y(), hole.z(), hole.side().ordinal(), appearance.velocity(),
+            appearance.color()));
+    }
+
+    /// How fast and in what colour gas flows across an opening.
+    private record Appearance(float velocity, int color) {}
+
+    /// The opening's smoothed bulk flow as seen by players, or null if it's too slow or too faint to show, or isn't an
+    /// opening. The speed is the flow rate divided by the source gas's molar density and the opening's area:
+    /// `v = ṅ / (ρ·A)`, signed like the flow.
+    private static @Nullable Appearance getAppearance(VolumeBorder border) {
         double flow = border.getSmoothedBulkFlow();
 
         if (flow == 0 || !(border.getPhysics() instanceof OpeningPhysics opening)) return null;
@@ -124,14 +162,7 @@ public final class FlowSync {
 
         if (color >>> 24 == 0) return null;
 
-        long[] faces = new long[4];
-
-        for (int word = 0; word < faces.length; word++) {
-            faces[word] = border.getFaceBits(word);
-        }
-
-        return new VisibleFlow(border.getPosition(), border.getSide().ordinal(), faces,
-            (float) Math.copySign(speed, flow), color);
+        return new Appearance((float) Math.copySign(speed, flow), color);
     }
 
     private static SectionPos getSection(EntityPlayerMP player) {

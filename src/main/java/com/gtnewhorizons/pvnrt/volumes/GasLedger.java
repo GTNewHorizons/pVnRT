@@ -1,11 +1,8 @@
 package com.gtnewhorizons.pvnrt.volumes;
 
-import java.util.Map;
-
-import net.minecraft.launchwrapper.Launch;
-
 import org.jetbrains.annotations.NotNull;
 
+import com.gtnewhorizons.pvnrt.DevEnvironment;
 import com.gtnewhorizons.pvnrt.PVnRT;
 
 /// A development-only check that no calculation creates or deletes energy. Each network keeps a running total of the
@@ -20,7 +17,7 @@ import com.gtnewhorizons.pvnrt.PVnRT;
 /// without the launcher, count as development.
 public final class GasLedger {
 
-    public static final boolean ENABLED = isDevelopmentEnvironment();
+    public static final boolean ENABLED = DevEnvironment.IS_DEV;
 
     /// Millijoules of gas energy created by stashes, across every world.
     private static long created;
@@ -32,12 +29,6 @@ public final class GasLedger {
     private long pumpWork;
     private long fromSky;
     private long mismatches;
-
-    private static boolean isDevelopmentEnvironment() {
-        Map<String, Object> blackboard = Launch.blackboard;
-
-        return blackboard == null || Boolean.TRUE.equals(blackboard.get("fml.deobfuscatedEnvironment"));
-    }
 
     /// Records energy entering (positive) or leaving (negative) the network's volumes.
     void record(long energy) {
