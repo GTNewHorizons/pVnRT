@@ -1,0 +1,40 @@
+package com.gtnewhorizons.pvnrt.atmosphere;
+
+import org.jetbrains.annotations.NotNull;
+
+import com.gtnewhorizons.pvnrt.thermo.GasMixture;
+import com.gtnewhorizons.pvnrt.volumes.VolumeBorder;
+
+/// One world's sky: the air that surface volumes border, and where whatever they vent goes.
+///
+/// Positions are section coordinates. `sectionY` may be any int, including below 0 and above 15, so this works with
+/// Cubic Chunks.
+///
+/// Not thread safe. A world's atmosphere is only used by one thread at a time: its gas tick, or the server thread
+/// while that tick isn't running.
+public interface Atmosphere {
+
+    /// The size of the mixture [#getAir] returns, in litres. Far bigger than any volume bordering it, so the sky acts as
+    /// an infinite reservoir in the flow equations without special cases.
+    long SKY_VOLUME = 1_000_000_000L;
+
+    /// The air in one section of sky, with a volume of [#SKY_VOLUME]. The result has already been solved and must never
+    /// be changed, so it can be shared between borders and read while computing flows.
+    @NotNull GasMixture getAir(int chunkX, int sectionY, int chunkZ);
+
+    /// Records what crossed a border between a volume and this section of sky this tick. `sign` is +1 if the border's
+    /// positive flows go into the sky, -1 if they come out of it.
+    void absorb(int chunkX, int sectionY, int chunkZ, @NotNull VolumeBorder border, int sign);
+
+    /// Adds this section's air to `target`, scaled to `target`'s volume.
+    default void fill(@NotNull GasMixture target, int chunkX, int sectionY, int chunkZ) {
+        GasMixture air = getAir(chunkX, sectionY, chunkZ);
+        double scale = (double) target.getVolume() / air.getVolume();
+
+        for (int i = 0; i < air.getSpeciesCount(); i++) {
+            target.add(air.getGas(i), Math.round(air.getAmount(i) * scale), 0);
+        }
+
+        target.addEnergy(Math.round(air.getEnergy() * scale));
+    }
+}

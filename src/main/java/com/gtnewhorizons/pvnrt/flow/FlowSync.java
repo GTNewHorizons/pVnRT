@@ -1,0 +1,140 @@
+package com.gtnewhorizons.pvnrt.flow;
+
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.util.MathHelper;
+import net.minecraft.world.WorldServer;
+import net.minecraft.world.chunk.Chunk;
+
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import com.gtnewhorizons.pvnrt.network.GasFlowsCodec.GasFlowsPacket;
+import com.gtnewhorizons.pvnrt.network.NetworkChannel;
+import com.gtnewhorizons.pvnrt.thermo.GasMixture;
+import com.gtnewhorizons.pvnrt.thermo.GasUnits;
+import com.gtnewhorizons.pvnrt.volumes.GasSection;
+import com.gtnewhorizons.pvnrt.volumes.GasVolume;
+import com.gtnewhorizons.pvnrt.volumes.SectionPos;
+import com.gtnewhorizons.pvnrt.volumes.Sections;
+import com.gtnewhorizons.pvnrt.volumes.VolumeBorder;
+
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
+/// Sends each player the gas flows near them, so their client can show them as particles.
+///
+/// Assumption: called on the server thread while no gas tick is running, so borders and mixtures don't change while
+/// they're read.
+public final class FlowSync {
+
+    private FlowSync() { }
+
+    /// Ticks between updates.
+    public static final int SYNC_INTERVAL = 10;
+
+    /// Sections around the player, on each axis, whose flows are sent.
+    public static final int RADIUS = 2;
+
+    /// Flows slower than this, in m/s, aren't sent.
+    public static final double MIN_SPEED = 0.01;
+
+    private static final VisibleFlow[] NO_FLOWS = new VisibleFlow[0];
+
+    private static final ObjectArrayList<VisibleFlow> SCRATCH = new ObjectArrayList<>();
+
+    /// Sends the world's players their nearby flows, every [#SYNC_INTERVAL] ticks.
+    public static void onServerTick(@NotNull WorldServer world, int tickCounter) {
+        if (tickCounter % SYNC_INTERVAL != 0) return;
+
+        for (EntityPlayer entity : world.playerEntities) {
+            if (!(entity instanceof EntityPlayerMP player)) continue;
+
+            VisibleFlow[] flows = collectFlows(world, getSection(player));
+
+            NetworkChannel.CHANNEL.sendToPlayer(new GasFlowsPacket(world.provider.dimensionId, flows), player);
+        }
+    }
+
+    private static VisibleFlow[] collectFlows(WorldServer world, SectionPos center) {
+        SCRATCH.clear();
+
+        for (int dx = -RADIUS; dx <= RADIUS; dx++) {
+            for (int dz = -RADIUS; dz <= RADIUS; dz++) {
+                Chunk chunk = Sections.getLoadedChunk(world.theChunkProviderServer, center.chunkX() + dx,
+                    center.chunkZ() + dz);
+
+                if (chunk == null) continue;
+
+                for (int dy = -RADIUS; dy <= RADIUS; dy++) {
+                    GasSection section = Sections.getSection(Sections.getStorage(chunk, center.sectionY() + dy));
+
+                    if (section != null) {
+                        collectFlows(section, center);
+                    }
+                }
+            }
+        }
+
+        VisibleFlow[] flows = SCRATCH.isEmpty() ? NO_FLOWS : SCRATCH.toArray(NO_FLOWS);
+
+        SCRATCH.clear();
+
+        return flows;
+    }
+
+    /// Adds the flows across the section's borders. Each border is added by its first volume's section, unless that
+    /// section is out of range, so borders on the edge of the range are still sent once.
+    private static void collectFlows(GasSection section, SectionPos center) {
+        for (GasVolume volume : section.volumes) {
+            for (VolumeBorder border : volume.borders) {
+                boolean isFirst = border.getFirst() == volume;
+
+                if (!isFirst && border.getPosition().isWithin(center, RADIUS)) continue;
+
+                VisibleFlow flow = toVisibleFlow(border);
+
+                if (flow != null) {
+                    SCRATCH.add(flow);
+                }
+            }
+        }
+    }
+
+    /// The border's smoothed bulk flow as seen by players, or null if it's too slow or too faint to show. The speed is
+    /// the flow rate divided by the source gas's molar density and the face area: `v = ṅ / (ρ·A)`.
+    private static @Nullable VisibleFlow toVisibleFlow(VolumeBorder border) {
+        double flow = border.getSmoothedBulkFlow();
+
+        if (flow == 0) return null;
+
+        GasMixture source = flow > 0 ? border.getFirst().mixture : border.getSecond().mixture;
+
+        if (source.isEmpty()) return null;
+
+        double density = GasUnits.toMoles(source.getTotalAmount()) / GasUnits.toCubicMetres(source.getVolume());
+        double molesPerSecond = GasUnits.toMoles(Math.round(Math.abs(flow))) * 20;
+        double speed = molesPerSecond / (density * border.getSharedFaces());
+
+        if (speed < MIN_SPEED) return null;
+
+        int color = FlowColors.blend(source);
+
+        if (color >>> 24 == 0) return null;
+
+        long[] faces = new long[4];
+
+        for (int word = 0; word < faces.length; word++) {
+            faces[word] = border.getFaceBits(word);
+        }
+
+        return new VisibleFlow(border.getPosition(), border.getSide().ordinal(), faces,
+            (float) Math.copySign(speed, flow), color);
+    }
+
+    private static SectionPos getSection(EntityPlayerMP player) {
+        return new SectionPos(
+            MathHelper.floor_double(player.posX) >> 4,
+            MathHelper.floor_double(player.posY) >> 4,
+            MathHelper.floor_double(player.posZ) >> 4);
+    }
+}

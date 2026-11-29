@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8.5-GTNH",
+  "package": "com.gtnewhorizons.pvnrt.mixins.late",
+  "refmap": "mixins.pvnrt.refmap.json",
+  "target": "@env(DEFAULT)",
+  "compatibilityLevel": "JAVA_21",
+  "mixinextras": {"minVersion": "0.5.0"}
+}
