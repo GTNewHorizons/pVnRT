@@ -6,7 +6,8 @@ import com.gtnewhorizons.pvnrt.atmosphere.Atmosphere;
 
 /// A section of open sky on the far side of a border, standing in for a [GasVolume] so sky borders use the same flow
 /// code as any other. Its mixture is the shared air from [Atmosphere#getAir], which never changes: instead of applying
-/// flows to it, they are reported to the atmosphere with [#report]. Each sky volume is the second side of its borders.
+/// flows to it, they are reported to the atmosphere with [#report]. Sky between sections is always a border's second
+/// side; a world link can put it on either side, like a fan drawing air from the sky.
 public class SkyVolume extends GasVolume {
 
     /// The sky is open on every face, so a border's shared faces are just the real volume's open faces. Shared between
@@ -31,9 +32,9 @@ public class SkyVolume extends GasVolume {
     }
 
     /// Reports one border's flows this tick to the atmosphere. Writes to state shared by the whole world, so borders
-    /// must be reported on one thread. Requirement: this is the border's second side.
+    /// must be reported on one thread. Requirement: this is one of the border's sides.
     public void report(@NotNull VolumeBorder border) {
-        atmosphere.absorb(chunkX, sectionY, chunkZ, border, 1);
+        atmosphere.absorb(chunkX, sectionY, chunkZ, border, border.getSecond() == this ? 1 : -1);
     }
 
     /// Sky volumes are never ticked as volumes: their flows go to [#report] instead.

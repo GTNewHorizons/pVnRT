@@ -31,15 +31,19 @@ public class VolumeTicker {
     /// their world, or it would never be collected.
     private static final Map<World, VolumeTicker> TICKERS = new WeakHashMap<>();
 
-    private final Atmosphere atmosphere;
-    private final GasNetwork network = new GasNetwork();
+    private final GasWorldState state;
     private final NetworkTick tick = new NetworkTick();
 
     /// Sections whose blocks changed since the last tick, as section Ys keyed by [ChunkCoordIntPair#chunkXZ2Int].
     private final Long2ObjectOpenHashMap<IntOpenHashSet> dirtySections = new Long2ObjectOpenHashMap<>();
 
     private VolumeTicker(Atmosphere atmosphere) {
-        this.atmosphere = atmosphere;
+        this.state = new GasWorldState(atmosphere);
+    }
+
+    /// The world's gas: its network, atmosphere and world links.
+    public @NotNull GasWorldState getState() {
+        return state;
     }
 
     /// The world's ticker. Assumption: called on the server thread.
@@ -52,13 +56,15 @@ public class VolumeTicker {
     public static Future<?> submitTick(@NotNull World world) {
         VolumeTicker ticker = get(world);
 
-        return WORKER.submit(() -> ticker.tick.run(ticker.network));
+        ChunkProviderServer provider = world.getChunkProvider() instanceof ChunkProviderServer server ? server : null;
+
+        return WORKER.submit(() -> ticker.tick.run(ticker.state.network, provider));
     }
 
     /// Adds a newly loaded chunk to the network. Assumptions: called on the server thread outside the gas tick, after
     /// the chunk's sections have been allocated.
     public void link(@NotNull ChunkProviderServer provider, @NotNull Chunk chunk) {
-        ChunkLinker.link(network, atmosphere, provider, chunk);
+        ChunkLinker.link(state, provider, chunk);
     }
 
     /// Marks a section for rebuilding before the next tick, because its blocks changed. Assumption: called on the server
@@ -79,7 +85,7 @@ public class VolumeTicker {
             Chunk chunk = Sections.getLoadedChunk(world.theChunkProviderServer, (int) key, (int) (key >>> 32));
 
             if (chunk != null) {
-                SectionRebuilder.rebuild(network, atmosphere, world, chunk, entry.getValue());
+                SectionRebuilder.rebuild(state, world, chunk, entry.getValue());
             }
         }
 
@@ -89,6 +95,6 @@ public class VolumeTicker {
     /// Removes an unloading chunk from the network. Assumption: called on the server thread outside the gas tick, while
     /// the chunk is still in the provider's loaded chunks.
     public void unlink(@NotNull ChunkProviderServer provider, @NotNull Chunk chunk) {
-        ChunkLinker.unlink(network, provider, chunk);
+        ChunkLinker.unlink(state, provider, chunk);
     }
 }

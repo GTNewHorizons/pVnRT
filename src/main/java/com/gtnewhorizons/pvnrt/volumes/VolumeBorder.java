@@ -5,14 +5,18 @@ import java.util.Arrays;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import com.gtnewhorizons.pvnrt.Gas;
 
-/// Two volumes in neighbouring sections that gas can pass between, and what passes between them this tick. Lives as
-/// long as both volumes are loaded; see [GasNetwork].
+/// Two volumes that gas or heat can pass between, and what passes between them this tick. How it passes is up to the
+/// border's [BorderPhysics]: the faces shared by volumes in neighbouring sections are openings, and links made through
+/// the API can be openings, heat-conducting walls or pumps. Lives as long as both volumes are in the network; see
+/// [GasNetwork].
 ///
 /// Flows are signed: positive amounts and energy move from [#getFirst] to [#getSecond]. Both volumes apply the same
-/// numbers with opposite signs, so a border conserves gas and energy exactly.
+/// numbers with opposite signs, so a border conserves gas and energy exactly. The one exception is a pump's work, which
+/// comes from outside and is only added to the second side.
 public class VolumeBorder {
 
     /// How much of each tick's bulk flow feeds into [#getSmoothedBulkFlow]. Smooths out tick-to-tick wobble so flow
@@ -21,9 +25,9 @@ public class VolumeBorder {
 
     private final GasVolume first;
     private final GasVolume second;
-    private final int sharedFaces;
-    private final SectionPos position;
-    private final ForgeDirection side;
+    private final BorderPhysics physics;
+    private final @Nullable SectionPos position;
+    private final @Nullable ForgeDirection side;
 
     /// The last tick this border's flows were computed on, so a border shared by two awake volumes is only computed
     /// once. Owned by [NetworkTick].
@@ -35,15 +39,29 @@ public class VolumeBorder {
     private long energy;
     private long bulkFlow;
     private double smoothedBulkFlow;
+    private long work;
 
-    /// `position` is the first volume's section, and `side` points from it towards the second volume.
-    VolumeBorder(@NotNull GasVolume first, @NotNull GasVolume second, int sharedFaces, @NotNull SectionPos position,
-                 @NotNull ForgeDirection side) {
+    /// For a border on a section face, `position` is the first volume's section and `side` points from it towards the
+    /// second volume. Both are null for links that aren't on a section face.
+    VolumeBorder(@NotNull GasVolume first, @NotNull GasVolume second, @NotNull BorderPhysics physics,
+                 @Nullable SectionPos position, @Nullable ForgeDirection side) {
         this.first = first;
         this.second = second;
-        this.sharedFaces = sharedFaces;
+        this.physics = physics;
         this.position = position;
         this.side = side;
+    }
+
+    /// Whether this border can be skipped this tick. See [BorderPhysics#isBalanced].
+    boolean isBalanced() {
+        return physics.isBalanced(this);
+    }
+
+    /// Replaces the previous tick's flows with this tick's. Assumption: both mixtures have been solved this tick, and
+    /// both volumes' borders are complete.
+    void compute() {
+        clearFlows();
+        physics.compute(this, Math.max(first.getNeighbourCount(), second.getNeighbourCount()));
     }
 
     /// Forgets the previous tick's flows.
@@ -51,6 +69,7 @@ public class VolumeBorder {
         gasCount = 0;
         energy = 0;
         bulkFlow = 0;
+        work = 0;
     }
 
     public @NotNull GasVolume getFirst() {
@@ -61,22 +80,23 @@ public class VolumeBorder {
         return second;
     }
 
-    public int getSharedFaces() {
-        return sharedFaces;
+    public @NotNull BorderPhysics getPhysics() {
+        return physics;
     }
 
-    /// The first volume's section.
-    public @NotNull SectionPos getPosition() {
+    /// The first volume's section, for borders on a section face; null for other links.
+    public @Nullable SectionPos getPosition() {
         return position;
     }
 
-    /// The face of [#getPosition]'s section the border lies on, pointing from the first volume towards the second.
-    public @NotNull ForgeDirection getSide() {
+    /// The face of [#getPosition]'s section the border lies on, pointing from the first volume towards the second. Null
+    /// for borders that aren't on a section face.
+    public @Nullable ForgeDirection getSide() {
         return side;
     }
 
-    /// One 64-voxel word of the border's shared face mask, indexed like [GasVolume#sideMasks]. Requirement:
-    /// `word < 4`.
+    /// One 64-voxel word of the border's shared face mask, indexed like [GasVolume#sideMasks]. Requirement: the border
+    /// is on a section face, and `word < 4`.
     public long getFaceBits(int word) {
         return first.sideMasks[side.ordinal()][word] & second.sideMasks[side.getOpposite().ordinal()][word];
     }
@@ -94,6 +114,15 @@ public class VolumeBorder {
 
     void setBulkFlow(long bulkFlow) {
         this.bulkFlow = bulkFlow;
+    }
+
+    /// Millijoules a pump put into the gas this tick, added to the second side. 0 for anything but a pump.
+    public long getWork() {
+        return work;
+    }
+
+    void setWork(long work) {
+        this.work = work;
     }
 
     /// Updates [#getSmoothedBulkFlow]. Drops straight to 0 once nothing flows, since the border may not be computed
@@ -149,7 +178,7 @@ public class VolumeBorder {
     /// Applies this tick's flows to one side of the border. Requirement: `volume` is [#getFirst] or [#getSecond].
     /// Whether anything crosses this border this tick.
     public boolean hasFlows() {
-        return gasCount > 0 || energy != 0;
+        return gasCount > 0 || energy != 0 || work != 0;
     }
 
     void applyTo(@NotNull GasVolume volume) {
@@ -161,6 +190,6 @@ public class VolumeBorder {
             volume.mixture.adjust(gases[i], sign * amounts[i]);
         }
 
-        volume.mixture.addEnergy(sign * energy);
+        volume.mixture.addEnergy(sign * energy + (volume == second ? work : 0));
     }
 }

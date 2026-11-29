@@ -15,6 +15,7 @@ import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 import com.gtnewhorizons.pvnrt.thermo.GasUnits;
 import com.gtnewhorizons.pvnrt.volumes.GasSection;
 import com.gtnewhorizons.pvnrt.volumes.GasVolume;
+import com.gtnewhorizons.pvnrt.volumes.OpeningPhysics;
 import com.gtnewhorizons.pvnrt.volumes.SectionPos;
 import com.gtnewhorizons.pvnrt.volumes.Sections;
 import com.gtnewhorizons.pvnrt.volumes.VolumeBorder;
@@ -87,9 +88,10 @@ public final class FlowSync {
     private static void collectFlows(GasSection section, SectionPos center) {
         for (GasVolume volume : section.volumes) {
             for (VolumeBorder border : volume.borders) {
-                boolean isFirst = border.getFirst() == volume;
+                SectionPos position = border.getPosition();
 
-                if (!isFirst && border.getPosition().isWithin(center, RADIUS)) continue;
+                if (position == null) continue;
+                if (border.getFirst() != volume && position.isWithin(center, RADIUS)) continue;
 
                 VisibleFlow flow = toVisibleFlow(border);
 
@@ -100,12 +102,13 @@ public final class FlowSync {
         }
     }
 
-    /// The border's smoothed bulk flow as seen by players, or null if it's too slow or too faint to show. The speed is
-    /// the flow rate divided by the source gas's molar density and the face area: `v = ṅ / (ρ·A)`.
+    /// The border's smoothed bulk flow as seen by players, or null if it's too slow or too faint to show, or isn't an
+    /// opening on a section face. The speed is the flow rate divided by the source gas's molar density and the opening's
+    /// area: `v = ṅ / (ρ·A)`.
     private static @Nullable VisibleFlow toVisibleFlow(VolumeBorder border) {
         double flow = border.getSmoothedBulkFlow();
 
-        if (flow == 0) return null;
+        if (flow == 0 || !(border.getPhysics() instanceof OpeningPhysics opening)) return null;
 
         GasMixture source = flow > 0 ? border.getFirst().mixture : border.getSecond().mixture;
 
@@ -113,7 +116,7 @@ public final class FlowSync {
 
         double density = GasUnits.toMoles(source.getTotalAmount()) / GasUnits.toCubicMetres(source.getVolume());
         double molesPerSecond = GasUnits.toMoles(Math.round(Math.abs(flow))) * 20;
-        double speed = molesPerSecond / (density * border.getSharedFaces());
+        double speed = molesPerSecond / (density * opening.getArea());
 
         if (speed < MIN_SPEED) return null;
 

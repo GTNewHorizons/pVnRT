@@ -14,7 +14,8 @@ import com.gtnewhorizons.pvnrt.atmosphere.Atmosphere;
 ///
 /// A loading chunk links its sections to the sections above them, to loaded neighbouring chunks, and to any open sky
 /// next to them. Its neighbours' sections are then linked to open sky in the new chunk, which counted as a wall while
-/// it was unloaded. Unloaded chunks and missing sections below ground act as walls.
+/// it was unloaded. Unloaded chunks and missing sections below ground act as walls. Afterwards, world links near the
+/// chunk are re-resolved, since the gas they reach may have changed.
 public final class ChunkLinker {
 
     private ChunkLinker() { }
@@ -24,15 +25,16 @@ public final class ChunkLinker {
     };
 
     /// Requirement: the chunk's sections have been allocated, and it isn't already linked.
-    public static void link(@NotNull GasNetwork network, @NotNull Atmosphere atmosphere,
-                            @NotNull ChunkProviderServer provider, @NotNull Chunk chunk) {
+    public static void link(@NotNull GasWorldState state, @NotNull ChunkProviderServer provider, @NotNull Chunk chunk) {
+        GasNetwork network = state.network;
+        Atmosphere atmosphere = state.atmosphere;
         ExtendedBlockStorage[] column = chunk.getBlockStorageArray();
 
         for (ExtendedBlockStorage ebs : column) {
             GasSection section = Sections.getSection(ebs);
 
             if (section != null) {
-                network.addSection(section);
+                network.addSection(section, chunk.xPosition, chunk.zPosition);
             }
         }
 
@@ -57,16 +59,19 @@ public final class ChunkLinker {
                 linkSkyFacing(network, atmosphere, neighbour, chunk, side.getOpposite());
             }
         }
+
+        state.worldLinks.resolveAround(provider, chunk.xPosition, chunk.zPosition);
     }
 
     /// Adds one section to the network and links it to everything around it: the sections above, below and beside it,
     /// and any open sky. Requirement: the section isn't linked, its chunk is loaded, and its neighbours are linked.
-    public static void linkSection(@NotNull GasNetwork network, @NotNull Atmosphere atmosphere,
-                                   @NotNull ChunkProviderServer provider, @NotNull Chunk chunk, int y,
-                                   @NotNull GasSection section) {
+    public static void linkSection(@NotNull GasWorldState state, @NotNull ChunkProviderServer provider,
+                                   @NotNull Chunk chunk, int y, @NotNull GasSection section) {
+        GasNetwork network = state.network;
+        Atmosphere atmosphere = state.atmosphere;
         SectionPos position = new SectionPos(chunk.xPosition, y, chunk.zPosition);
 
-        network.addSection(section);
+        network.addSection(section, chunk.xPosition, chunk.zPosition);
 
         linkTo(network, atmosphere, section, position, chunk, y + 1, ForgeDirection.UP);
         linkTo(network, atmosphere, section, position, chunk, y - 1, ForgeDirection.DOWN);
@@ -74,11 +79,15 @@ public final class ChunkLinker {
         for (ForgeDirection side : HORIZONTAL) {
             linkTo(network, atmosphere, section, position, getNeighbour(provider, chunk, side), y, side);
         }
+
+        state.worldLinks.resolveAround(provider, chunk.xPosition, y, chunk.zPosition);
     }
 
     /// Requirement: the chunk was linked with [#link] and its sections haven't been reallocated since.
-    public static void unlink(@NotNull GasNetwork network, @NotNull ChunkProviderServer provider,
+    public static void unlink(@NotNull GasWorldState state, @NotNull ChunkProviderServer provider,
                               @NotNull Chunk chunk) {
+        GasNetwork network = state.network;
+
         for (ExtendedBlockStorage ebs : chunk.getBlockStorageArray()) {
             GasSection section = Sections.getSection(ebs);
 
@@ -94,6 +103,8 @@ public final class ChunkLinker {
                 unlinkSkyIn(network, neighbour, chunk);
             }
         }
+
+        state.worldLinks.resolveAround(provider, chunk.xPosition, chunk.zPosition);
     }
 
     /// Links `section`, at `position`, to whatever is at `y` in `chunk`: its volumes if it's a section, or the sky if
@@ -110,7 +121,7 @@ public final class ChunkLinker {
             if (other != null) {
                 SectionAdjacency.link(network, section, position, other, side);
             }
-        } else if (isSky(chunk, y)) {
+        } else if (Sections.isSky(chunk, y)) {
             SkyVolume sky = new SkyVolume(atmosphere, chunk.xPosition, y, chunk.zPosition);
 
             SectionAdjacency.linkSky(network, section, position, sky, side);
@@ -125,7 +136,7 @@ public final class ChunkLinker {
         for (int y = 0; y < column.length; y++) {
             GasSection section = Sections.getSection(column[y]);
 
-            if (section != null && Sections.getStorage(chunk, y) == null && isSky(chunk, y)) {
+            if (section != null && Sections.getStorage(chunk, y) == null && Sections.isSky(chunk, y)) {
                 SectionPos position = new SectionPos(neighbour.xPosition, y, neighbour.zPosition);
                 SkyVolume sky = new SkyVolume(atmosphere, chunk.xPosition, y, chunk.zPosition);
 
@@ -155,11 +166,5 @@ public final class ChunkLinker {
 
     private static @Nullable Chunk getNeighbour(ChunkProviderServer provider, Chunk chunk, ForgeDirection side) {
         return Sections.getLoadedChunk(provider, chunk.xPosition + side.offsetX, chunk.zPosition + side.offsetZ);
-    }
-
-    /// Whether a missing section is open sky: above the chunk's highest section. Missing sections lower down are
-    /// underground air pockets, like caves, which aren't simulated yet.
-    private static boolean isSky(Chunk chunk, int y) {
-        return y > chunk.getTopFilledSegment() >> 4;
     }
 }

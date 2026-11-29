@@ -23,7 +23,8 @@ public final class SectionAdjacency {
                 int sharedFaces = firstVolume.getSharedVoxelCount(secondVolume, towardsSecond, towardsFirst);
 
                 if (sharedFaces > 0) {
-                    network.addBorder(firstVolume, secondVolume, sharedFaces, firstPosition, towardsSecond);
+                    network.addBorder(firstVolume, secondVolume, new OpeningPhysics(sharedFaces), firstPosition,
+                        towardsSecond);
                 }
             }
         }
@@ -38,7 +39,7 @@ public final class SectionAdjacency {
             int openFaces = volume.getOpenFaceCount(towardsSky);
 
             if (openFaces > 0) {
-                network.addBorder(volume, sky, openFaces, position, towardsSky);
+                network.addBorder(volume, sky, new OpeningPhysics(openFaces), position, towardsSky);
             }
         }
     }

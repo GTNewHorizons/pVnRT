@@ -9,6 +9,6 @@ public final class BorderTestAccess {
     public static Runnable ticker(GasNetwork network) {
         NetworkTick tick = new NetworkTick();
 
-        return () -> tick.run(network);
+        return () -> tick.run(network, null);
     }
 }

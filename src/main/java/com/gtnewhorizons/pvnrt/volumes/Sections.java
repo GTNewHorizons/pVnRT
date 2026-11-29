@@ -25,6 +25,18 @@ public final class Sections {
         return sectionY >= 0 && sectionY < column.length ? column[sectionY] : null;
     }
 
+    /// Whether a missing section is open sky: above the chunk's highest section. Missing sections lower down are
+    /// underground air pockets, like caves, which aren't simulated yet.
+    public static boolean isSky(@NotNull Chunk chunk, int sectionY) {
+        return sectionY > chunk.getTopFilledSegment() >> 4;
+    }
+
+    /// The index of the block at these world coordinates in its section's voxel arrays, like
+    /// [GasSection#voxelVolumeIds].
+    public static int getVoxelIndex(int x, int y, int z) {
+        return (y & 15) << 8 | (z & 15) << 4 | (x & 15);
+    }
+
     public static @Nullable GasSection getSection(@Nullable ExtendedBlockStorage ebs) {
         return ebs == null ? null : ((GasEBSExt) ebs).pvnrt$getGasSection();
     }

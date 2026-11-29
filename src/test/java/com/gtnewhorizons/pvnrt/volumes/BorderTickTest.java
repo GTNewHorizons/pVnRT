@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.gtnewhorizons.pvnrt.Gases;
+import com.gtnewhorizons.pvnrt.api.GasStash;
 import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 
 class BorderTickTest {
@@ -37,7 +38,7 @@ class BorderTickTest {
         SectionAdjacency.link(network, lower, new SectionPos(0, 0, 0), upper, ForgeDirection.UP);
 
         assertEquals(1, network.getBorders().size());
-        assertEquals(2, network.getBorders().iterator().next().getSharedFaces());
+        assertEquals(2, ((OpeningPhysics) network.getBorders().iterator().next().getPhysics()).getArea());
         assertEquals(1, open.getNeighbourCount());
         assertEquals(0, sealed.getNeighbourCount());
         assertEquals(1, above.getNeighbourCount());
@@ -68,7 +69,7 @@ class BorderTickTest {
         NetworkTick ticker = new NetworkTick();
 
         for (int tick = 0; tick < 20_000; tick++) {
-            ticker.run(network);
+            ticker.run(network, null);
 
             assertEquals(totalAmount, totalAmount(volumes));
             assertEquals(totalEnergy, totalEnergy(volumes));
@@ -140,23 +141,22 @@ class BorderTickTest {
         GasNetwork network = link(a, b, c);
         NetworkTick ticker = new NetworkTick();
 
-        ticker.run(network);
+        ticker.run(network, null);
 
         assertTrue(network.getAwakeVolumes().isEmpty(), "identical volumes are already balanced");
 
-        first.mixture.add(Gases.CARBON_DIOXIDE, 1_000_000L, GasMixture.getIdealEnergy(Gases.CARBON_DIOXIDE, 1_000_000L, 300));
-        first.wake();
+        first.absorb(GasStash.create(Gases.CARBON_DIOXIDE, 1_000_000L, 300).getMixture());
 
         assertEquals(1, network.getAwakeVolumes().size());
 
-        ticker.run(network);
+        ticker.run(network, null);
 
         assertTrue(network.getAwakeVolumes().contains(middle), "gas reaching a sleeping neighbour wakes it");
 
         int ticks = 0;
 
         while (!network.getAwakeVolumes().isEmpty() && ticks < 1_000_000) {
-            ticker.run(network);
+            ticker.run(network, null);
             ticks++;
         }
 
@@ -186,14 +186,14 @@ class BorderTickTest {
         NetworkTick ticker = new NetworkTick();
         VolumeBorder fromTank = tank.borders.get(0);
 
-        ticker.run(network);
+        ticker.run(network, null);
 
         assertTrue(fromTank.getSmoothedBulkFlow() > 0, "gas flows out of the tank, the first side");
         assertEquals(ForgeDirection.EAST, fromTank.getSide());
         assertEquals(0xFFFF, fromTank.getFaceBits(0));
 
         while (!network.getAwakeVolumes().isEmpty()) {
-            ticker.run(network);
+            ticker.run(network, null);
         }
 
         for (VolumeBorder border : network.getBorders()) {
@@ -204,9 +204,9 @@ class BorderTickTest {
     private static GasNetwork link(GasSection a, GasSection b, GasSection c) {
         GasNetwork network = new GasNetwork();
 
-        network.addSection(a);
-        network.addSection(b);
-        network.addSection(c);
+        network.addSection(a, 0, 0);
+        network.addSection(b, 0, 0);
+        network.addSection(c, 0, 0);
 
         SectionAdjacency.link(network, a, new SectionPos(0, 0, 0), b, ForgeDirection.EAST);
         SectionAdjacency.link(network, b, new SectionPos(1, 0, 0), c, ForgeDirection.EAST);

@@ -26,6 +26,10 @@ public interface Atmosphere {
     /// positive flows go into the sky, -1 if they come out of it.
     void absorb(int chunkX, int sectionY, int chunkZ, @NotNull VolumeBorder border, int sign);
 
+    /// Takes in gas released into this section of sky, like from a vent or a machine broken outdoors. `gas` may be kept
+    /// or emptied; the caller doesn't use it again. Clean air is infinite, so by default the gas simply disappears.
+    default void release(int chunkX, int sectionY, int chunkZ, @NotNull GasMixture gas) {}
+
     /// Adds this section's air to `target`, scaled to `target`'s volume.
     default void fill(@NotNull GasMixture target, int chunkX, int sectionY, int chunkZ) {
         GasMixture air = getAir(chunkX, sectionY, chunkZ);

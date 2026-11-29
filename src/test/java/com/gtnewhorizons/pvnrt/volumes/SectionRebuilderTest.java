@@ -74,7 +74,7 @@ class SectionRebuilderTest {
     }
 
     @Test
-    void filledInVolumeLosesItsGas() {
+    void filledInVolumeHandsBackItsGas() {
         GasSection old = new GasSection();
         GasVolume pocket = volume(old, 1000);
 
@@ -82,10 +82,14 @@ class SectionRebuilderTest {
         fill(pocket, 40_000_000L, 300);
 
         GasSection rebuilt = new GasSection();
+        long energy = pocket.mixture.getEnergy();
 
-        SectionRebuilder.redistribute(old, rebuilt);
+        var displaced = SectionRebuilder.redistribute(old, rebuilt);
 
         assertEquals(0, rebuilt.volumes.size());
+        assertEquals(1, displaced.size(), "the gas is handed back to be vented, not lost");
+        assertEquals(7, displaced.get(0).voxel());
+        assertEquals(energy, displaced.get(0).mixture().getEnergy());
     }
 
     private static GasVolume volume(GasSection section, long litres) {

@@ -18,19 +18,23 @@ import org.jetbrains.annotations.NotNull;
 import com.gtnewhorizons.pvnrt.Gas;
 import com.gtnewhorizons.pvnrt.GasRegistry;
 import com.gtnewhorizons.pvnrt.PVnRT;
+import com.gtnewhorizons.pvnrt.api.GasStash;
 import com.gtnewhorizons.pvnrt.registry.IRegistryKey;
 import com.gtnewhorizons.pvnrt.registry.ObjectName;
 import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 import com.gtnewhorizons.pvnrt.thermo.GasUnits;
 import com.gtnewhorizons.pvnrt.volumes.GasEBSExt;
+import com.gtnewhorizons.pvnrt.volumes.GasLedger;
 import com.gtnewhorizons.pvnrt.volumes.GasSection;
 import com.gtnewhorizons.pvnrt.volumes.GasVolume;
+import com.gtnewhorizons.pvnrt.volumes.VolumeTicker;
 
 /// Debug commands for the gas simulation. Positions default to the sender's and accept `~` for relative coordinates.
 ///
 /// - `/gas inject <gas> <moles> [temperature] [x y z]` adds gas to the volume at a position, as an ideal gas at the
 ///   given temperature (20 °C by default).
 /// - `/gas info [x y z]` shows the size, pressure, temperature and composition of the volume at a position.
+/// - `/gas ledger` shows the sender's world's energy ledger, in development environments.
 public class GasCommand extends CommandBase {
 
     private static final double DEFAULT_TEMPERATURE = 293.15;
@@ -42,7 +46,7 @@ public class GasCommand extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/gas inject <gas> <moles> [temperature] [x y z] | /gas info [x y z]";
+        return "/gas inject <gas> <moles> [temperature] [x y z] | /gas info [x y z] | /gas ledger";
     }
 
     @Override
@@ -57,13 +61,14 @@ public class GasCommand extends CommandBase {
         switch (args[0]) {
             case "inject" -> inject(sender, args);
             case "info" -> info(sender, args);
+            case "ledger" -> ledger(sender);
             default -> throw new WrongUsageException(getCommandUsage(sender));
         }
     }
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        if (args.length == 1) return getListOfStringsMatchingLastWord(args, "inject", "info");
+        if (args.length == 1) return getListOfStringsMatchingLastWord(args, "inject", "info", "ledger");
 
         if (args.length == 2 && args[0].equals("inject")) {
             String[] names = GasRegistry.INSTANCE.getIds().stream()
@@ -89,13 +94,25 @@ public class GasCommand extends CommandBase {
 
         GasVolume volume = findVolume(sender, args, args.length == 6 ? 3 : 4);
 
-        volume.mixture.add(gas, amount, GasMixture.getIdealEnergy(gas, amount, temperature));
-        volume.wake();
+        volume.absorb(GasStash.create(gas, amount, temperature).getMixture());
 
         sender.addChatMessage(new ChatComponentText(String.format("Injected %s mol of %s at %.1f K",
             args[2], gas.getId(), temperature)));
 
         describe(sender, volume);
+    }
+
+    private static void ledger(ICommandSender sender) {
+        GasLedger ledger = VolumeTicker.get(sender.getEntityWorld()).getState().network.getLedger();
+
+        if (ledger == null) throw new CommandException("The energy ledger is only kept in development environments");
+
+        sender.addChatMessage(new ChatComponentText(String.format("Expected energy: %.3f kJ, mismatched ticks: %d",
+            ledger.getExpected() / 1e6, ledger.getMismatches())));
+        sender.addChatMessage(new ChatComponentText(String.format("Pump work: %.3f kJ, net from sky: %.3f kJ",
+            ledger.getPumpWork() / 1e6, ledger.getFromSky() / 1e6)));
+        sender.addChatMessage(new ChatComponentText(String.format("Created: %.3f kJ, discarded: %.3f kJ (all worlds)",
+            GasLedger.getCreated() / 1e6, GasLedger.getDiscarded() / 1e6)));
     }
 
     private void info(ICommandSender sender, String[] args) {

@@ -10,6 +10,7 @@ import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 
 import com.gtnewhorizons.pvnrt.Gas;
+import com.gtnewhorizons.pvnrt.api.GasState;
 
 /// A well-mixed body of gas. Its stored state is only the conserved quantities: the amount of each species, the total
 /// internal energy and the volume. Temperature and pressure are derived from them with the Peng-Robinson equation of
@@ -20,7 +21,7 @@ import com.gtnewhorizons.pvnrt.Gas;
 /// cold, dense gas.
 ///
 /// Not thread safe: temperature and pressure are memoized on the first query after a change.
-public class GasMixture {
+public class GasMixture implements GasState {
 
     /// Temperatures are clamped to at least this, in K. Keeps the equation of state finite when energy is drained
     /// faster than the gas can physically lose it.
@@ -181,6 +182,14 @@ public class GasMixture {
             solvedCovolume);
 
         return solvedIdealHeatCapacity + GasUnits.toMoles(solvedAmount) * departure;
+    }
+
+    /// The ideal-gas heat capacity at constant volume per mole of the mixture, in J/(mol·K): the mole-weighted average
+    /// of its gases' heat capacities. Requirement: not empty.
+    public double getIdealMolarHeatCapacity() {
+        solve();
+
+        return solvedIdealHeatCapacity / GasUnits.toMoles(solvedAmount);
     }
 
     /// Estimates ∂P/∂n (Pa/mol) at constant temperature, volume and composition: how much the pressure rises per mole

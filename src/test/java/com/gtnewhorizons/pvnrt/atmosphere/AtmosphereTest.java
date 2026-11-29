@@ -77,7 +77,7 @@ class AtmosphereTest {
 
         GasNetwork network = new GasNetwork();
 
-        network.addSection(section);
+        network.addSection(section, 0, 0);
         SectionAdjacency.linkSky(network, section, new SectionPos(0, 5, 0), new SkyVolume(atmosphere, 0, 6, 0),
             ForgeDirection.UP);
 

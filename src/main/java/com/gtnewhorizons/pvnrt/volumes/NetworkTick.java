@@ -1,6 +1,9 @@
 package com.gtnewhorizons.pvnrt.volumes;
 
+import net.minecraft.world.gen.ChunkProviderServer;
+
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -9,7 +12,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 /// starts:
 ///
 /// 1. Solve every awake mixture, so later phases only read them.
-/// 2. Compute the flows of every border touching an awake volume. Balanced borders (see [BorderFlows#isBalanced]) are
+/// 2. Compute the flows of every border touching an awake volume. Balanced borders (see [BorderPhysics#isBalanced]) are
 ///    cleared without computing them; borders with flows wake both sides, so a sleeping neighbour that receives gas is
 ///    applied this tick and ticked next tick.
 /// 3. Apply the flows to every volume touched by phase 2. Each volume reads its borders and writes only itself.
@@ -30,7 +33,10 @@ final class NetworkTick {
     private ReferenceOpenHashSet<GasVolume> stillAwake = new ReferenceOpenHashSet<>();
     private final ObjectArrayList<VolumeBorder> skyBorders = new ObjectArrayList<>();
 
-    void run(@NotNull GasNetwork network) {
+    /// Ticks the network. If `provider` is given, the chunks holding every volume whose gas changed are marked modified,
+    /// so autosave writes them; tests that tick a network by hand pass null. Assumption: nothing else is using `provider`
+    /// meanwhile, since the server thread waits for the gas tick.
+    void run(@NotNull GasNetwork network, @Nullable ChunkProviderServer provider) {
         ReferenceOpenHashSet<GasVolume> awake = network.getAwakeVolumes();
 
         if (awake.isEmpty()) return;
@@ -38,9 +44,17 @@ final class NetworkTick {
         tickCount++;
 
         solveVolumes(awake);
-        computeFlows(awake);
+        computeFlows(awake, network.ledger);
         applyFlows();
         reportSkyFlows();
+
+        if (network.ledger != null) {
+            network.ledger.check(network);
+        }
+
+        if (provider != null) {
+            markChangedChunks(provider);
+        }
 
         stillAwake = network.replaceAwake(stillAwake);
 
@@ -64,7 +78,7 @@ final class NetworkTick {
         }
     }
 
-    private void computeFlows(ReferenceOpenHashSet<GasVolume> awake) {
+    private void computeFlows(ReferenceOpenHashSet<GasVolume> awake, @Nullable GasLedger ledger) {
         for (GasVolume volume : awake) {
             touched.add(volume);
 
@@ -73,32 +87,50 @@ final class NetworkTick {
 
                 border.lastComputedTick = tickCount;
 
-                if (BorderFlows.isBalanced(border)) {
+                if (border.isBalanced()) {
                     border.clearFlows();
                 } else {
-                    BorderFlows.compute(border);
+                    border.compute();
                 }
 
                 border.updateSmoothedBulkFlow();
 
                 if (border.hasFlows()) {
                     markActive(border);
+
+                    if (ledger != null) {
+                        recordEnergyCrossing(border, ledger);
+                    }
                 }
             }
         }
     }
 
-    private void markActive(VolumeBorder border) {
-        markActive(border.getFirst());
-
+    /// Records the energy a flowing border adds to the network's volumes as a whole. Borders between two volumes only
+    /// move energy around, except for pump work, which comes from outside. Borders with the sky move energy in or out.
+    private static void recordEnergyCrossing(VolumeBorder border, GasLedger ledger) {
         if (border.getSecond() instanceof SkyVolume) {
-            skyBorders.add(border);
+            ledger.recordFromSky(-border.getEnergyFlow());
+        } else if (border.getFirst() instanceof SkyVolume) {
+            ledger.recordFromSky(border.getEnergyFlow() + border.getWork());
         } else {
-            markActive(border.getSecond());
+            ledger.recordPumpWork(border.getWork());
         }
     }
 
+    /// Wakes both sides of a border with flows. Sky isn't ticked; its borders are reported to the atmosphere instead.
+    private void markActive(VolumeBorder border) {
+        if (border.getFirst() instanceof SkyVolume || border.getSecond() instanceof SkyVolume) {
+            skyBorders.add(border);
+        }
+
+        markActive(border.getFirst());
+        markActive(border.getSecond());
+    }
+
     private void markActive(GasVolume volume) {
+        if (volume instanceof SkyVolume) return;
+
         touched.add(volume);
         stillAwake.add(volume);
     }
@@ -109,9 +141,18 @@ final class NetworkTick {
         }
     }
 
+    /// The volumes still awake are exactly those that had gas or heat cross a border this tick.
+    private void markChangedChunks(ChunkProviderServer provider) {
+        for (GasVolume volume : stillAwake) {
+            volume.markOwnersModified(provider);
+        }
+    }
+
     private void reportSkyFlows() {
         for (VolumeBorder border : skyBorders) {
-            ((SkyVolume) border.getSecond()).report(border);
+            SkyVolume sky = border.getFirst() instanceof SkyVolume first ? first : (SkyVolume) border.getSecond();
+
+            sky.report(border);
         }
     }
 }
