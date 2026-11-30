@@ -86,9 +86,38 @@ public class BaselineAtmosphere implements Atmosphere {
         return air;
     }
 
-    /// Pollution tracking goes here. Clean air is infinite, so anything vented into it simply disappears.
+    /// Clean air is infinite, so anything vented into it simply disappears. [PollutedAtmosphere] keeps track of it.
     @Override
     public void absorb(int chunkX, int sectionY, int chunkZ, @NotNull VolumeBorder border, int sign) {}
+
+    /// The mole fraction of `gas` in this air, 0 if it has none.
+    @Contract(pure = true)
+    public double getFraction(@NotNull Gas gas) {
+        for (int i = 0; i < gases.length; i++) {
+            if (gases[i] == gas) return fractions[i];
+        }
+
+        return 0;
+    }
+
+    public int getGasCount() {
+        return gases.length;
+    }
+
+    /// Requirement: `index < getGasCount()`.
+    public @NotNull Gas getGas(int index) {
+        return gases[index];
+    }
+
+    /// Pa.
+    public double getSeaLevelPressure() {
+        return seaLevelPressure;
+    }
+
+    /// K.
+    public double getTemperature() {
+        return temperature;
+    }
 
     /// Pa, at the middle of the section.
     @Contract(pure = true)

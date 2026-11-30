@@ -18,8 +18,10 @@ public interface Atmosphere {
     /// an infinite reservoir in the flow equations without special cases.
     long SKY_VOLUME = 1_000_000_000L;
 
-    /// The air in one section of sky, with a volume of [#SKY_VOLUME]. The result has already been solved and must never
-    /// be changed, so it can be shared between borders and read while computing flows.
+    /// The air in one section of sky, with a volume of [#SKY_VOLUME]. The result has already been solved and must not
+    /// be changed by callers, so it can be shared between borders and read while computing flows. The atmosphere may
+    /// update it in place between gas ticks, like when pollution changes what the air is made of, so callers should
+    /// keep the mixture rather than copying it.
     @NotNull GasMixture getAir(int chunkX, int sectionY, int chunkZ);
 
     /// Records what crossed a border between a volume and this section of sky this tick. `sign` is +1 if the border's
@@ -29,6 +31,9 @@ public interface Atmosphere {
     /// Takes in gas released into this section of sky, like from a vent or a machine broken outdoors. `gas` may be kept
     /// or emptied; the caller doesn't use it again. Clean air is infinite, so by default the gas simply disappears.
     default void release(int chunkX, int sectionY, int chunkZ, @NotNull GasMixture gas) {}
+
+    /// Called once per tick on the server thread after the world's gas tick, for atmospheres that change over time.
+    default void tick(@NotNull RegionWeather weather) {}
 
     /// Adds this section's air to `target`, scaled to `target`'s volume.
     default void fill(@NotNull GasMixture target, int chunkX, int sectionY, int chunkZ) {

@@ -74,6 +74,17 @@ public class GasMixture implements GasState {
         return copy;
     }
 
+    /// Replaces this mixture's gas, energy and volume with a copy of `other`'s.
+    public void set(@NotNull GasMixture other) {
+        gases = other.gases.clone();
+        amounts = other.amounts.clone();
+        speciesCount = other.speciesCount;
+        energy = other.energy;
+        volume = other.volume;
+        temperature = other.temperature;
+        solved = false;
+    }
+
     /// Litres.
     public long getVolume() {
         return volume;

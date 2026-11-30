@@ -14,6 +14,8 @@ import net.minecraftforge.event.world.ChunkEvent;
 import com.gtnewhorizon.gtnhlib.eventbus.EventBusSubscriber;
 import com.gtnewhorizons.pvnrt.atmosphere.Atmosphere;
 import com.gtnewhorizons.pvnrt.atmosphere.Atmospheres;
+import com.gtnewhorizons.pvnrt.atmosphere.PollutionSync;
+import com.gtnewhorizons.pvnrt.atmosphere.RegionWeather;
 import com.gtnewhorizons.pvnrt.flow.FlowSync;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent.Phase;
@@ -99,7 +101,9 @@ public class VolumeEventHandler {
 
             for (var world : worlds) {
                 if (world instanceof WorldServer server) {
+                    VolumeTicker.get(server).getState().atmosphere.tick(RegionWeather.of(server));
                     FlowSync.onServerTick(server, tickCounter);
+                    PollutionSync.onServerTick(server, tickCounter);
                 }
             }
         }

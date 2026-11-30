@@ -54,6 +54,18 @@ public class Gas implements Registrable {
     @Getter
     private final @NotNull ImmutableColor color;
 
+    /// Ticks for half of any excess of this gas in the atmosphere to disappear, through rain, reactions or escaping to
+    /// space. Infinite for gases that stay forever. Also how fast a shortage, like oxygen used up by burning, recovers.
+    /// See [com.gtnewhorizons.pvnrt.atmosphere.PollutedAtmosphere].
+    @Getter
+    private double atmosphericHalfLife = Double.POSITIVE_INFINITY;
+
+    /// Ticks for half of any excess of this gas to be washed out of the air while it's raining, on top of
+    /// [#getAtmosphericHalfLife]. Infinite for gases rain doesn't dissolve. See
+    /// [com.gtnewhorizons.pvnrt.atmosphere.PollutedAtmosphere].
+    @Getter
+    private double rainHalfLife = Double.POSITIVE_INFINITY;
+
     /// Peng-Robinson covolume `b`, m³/mol. Cached; derived from the critical point.
     @Getter
     private final double covolume;
@@ -80,6 +92,22 @@ public class Gas implements Registrable {
         this.kappa = 0.37464 + 1.54226 * acentricFactor - 0.26992 * acentricFactor * acentricFactor;
 
         this.registryKey = GasRegistry.INSTANCE.register(id, this);
+    }
+
+    /// Sets [#getAtmosphericHalfLife], in ticks. For setting up gases as they're created; returns this gas.
+    @Contract("_ -> this")
+    public @NotNull Gas setAtmosphericHalfLife(double ticks) {
+        this.atmosphericHalfLife = ticks;
+
+        return this;
+    }
+
+    /// Sets [#getRainHalfLife], in ticks. For setting up gases as they're created; returns this gas.
+    @Contract("_ -> this")
+    public @NotNull Gas setRainHalfLife(double ticks) {
+        this.rainHalfLife = ticks;
+
+        return this;
     }
 
     public ObjectName getId() {

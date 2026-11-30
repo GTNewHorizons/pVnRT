@@ -19,6 +19,8 @@ import com.gtnewhorizons.pvnrt.Gas;
 import com.gtnewhorizons.pvnrt.GasRegistry;
 import com.gtnewhorizons.pvnrt.PVnRT;
 import com.gtnewhorizons.pvnrt.api.GasStash;
+import com.gtnewhorizons.pvnrt.atmosphere.PollutedAtmosphere;
+import com.gtnewhorizons.pvnrt.atmosphere.PollutionRegion;
 import com.gtnewhorizons.pvnrt.registry.IRegistryKey;
 import com.gtnewhorizons.pvnrt.registry.ObjectName;
 import com.gtnewhorizons.pvnrt.thermo.GasMixture;
@@ -35,6 +37,7 @@ import com.gtnewhorizons.pvnrt.volumes.VolumeTicker;
 ///   given temperature (20 °C by default).
 /// - `/gas info [x y z]` shows the size, pressure, temperature and composition of the volume at a position.
 /// - `/gas ledger` shows the sender's world's energy ledger, in development environments.
+/// - `/gas pollution` shows how far the air of the sender's region has drifted from clean air, in parts per million.
 public class GasCommand extends CommandBase {
 
     private static final double DEFAULT_TEMPERATURE = 293.15;
@@ -46,7 +49,7 @@ public class GasCommand extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/gas inject <gas> <moles> [temperature] [x y z] | /gas info [x y z] | /gas ledger";
+        return "/gas inject <gas> <moles> [temperature] [x y z] | /gas info [x y z] | /gas ledger | /gas pollution";
     }
 
     @Override
@@ -62,13 +65,14 @@ public class GasCommand extends CommandBase {
             case "inject" -> inject(sender, args);
             case "info" -> info(sender, args);
             case "ledger" -> ledger(sender);
+            case "pollution" -> pollution(sender);
             default -> throw new WrongUsageException(getCommandUsage(sender));
         }
     }
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        if (args.length == 1) return getListOfStringsMatchingLastWord(args, "inject", "info", "ledger");
+        if (args.length == 1) return getListOfStringsMatchingLastWord(args, "inject", "info", "ledger", "pollution");
 
         if (args.length == 2 && args[0].equals("inject")) {
             String[] names = GasRegistry.INSTANCE.getIds().stream()
@@ -113,6 +117,31 @@ public class GasCommand extends CommandBase {
             ledger.getPumpWork() / 1e6, ledger.getFromSky() / 1e6)));
         sender.addChatMessage(new ChatComponentText(String.format("Created: %.3f kJ, discarded: %.3f kJ (all worlds)",
             GasLedger.getCreated() / 1e6, GasLedger.getDiscarded() / 1e6)));
+    }
+
+    private static void pollution(ICommandSender sender) {
+        if (!(VolumeTicker.get(sender.getEntityWorld()).getState().atmosphere instanceof PollutedAtmosphere atmosphere)) {
+            throw new CommandException("This world doesn't track pollution");
+        }
+
+        ChunkCoordinates position = sender.getPlayerCoordinates();
+        int chunkX = position.posX >> 4;
+        int chunkZ = position.posZ >> 4;
+        PollutionRegion region = atmosphere.getPollution(chunkX, chunkZ);
+
+        sender.addChatMessage(new ChatComponentText(String.format("Region %d, %d", chunkX >> 4, chunkZ >> 4)));
+
+        if (region == null || region.getExcesses().isEmpty()) {
+            sender.addChatMessage(new ChatComponentText("  Clean"));
+            return;
+        }
+
+        for (var entry : region.getExcesses().reference2LongEntrySet()) {
+            double ppm = GasUnits.toMoles(entry.getLongValue()) / atmosphere.getLayerMoles() * 1e6;
+
+            sender.addChatMessage(new ChatComponentText(String.format("  %s: %+.4f ppm (%+.1f mol)",
+                entry.getKey().getId(), ppm, GasUnits.toMoles(entry.getLongValue()))));
+        }
     }
 
     private void info(ICommandSender sender, String[] args) {
