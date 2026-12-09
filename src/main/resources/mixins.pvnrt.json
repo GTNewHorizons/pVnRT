@@ -3,6 +3,6 @@
   "minVersion": "0.8.5-GTNH",
   "refmap": "mixins.pvnrt.refmap.json",
   "target": "@env(DEFAULT)",
-  "compatibilityLevel": "JAVA_21"
+  "compatibilityLevel": "JAVA_8"
 }
 

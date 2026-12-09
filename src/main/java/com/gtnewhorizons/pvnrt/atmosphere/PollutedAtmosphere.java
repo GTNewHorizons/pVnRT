@@ -2,6 +2,8 @@ package com.gtnewhorizons.pvnrt.atmosphere;
 
 import static com.gtnewhorizons.pvnrt.thermo.GasUnits.GAS_CONSTANT;
 
+import javax.annotation.Nonnegative;
+
 import net.minecraft.world.ChunkCoordIntPair;
 
 import org.jetbrains.annotations.NotNull;
@@ -65,6 +67,7 @@ public class PollutedAtmosphere implements Atmosphere {
     /// changes, so sky volumes made earlier see the change.
     private final Long2ObjectOpenHashMap<Int2ObjectOpenHashMap<GasMixture>> airByRegion = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet changedRegions = new LongOpenHashSet();
+    private LongOpenHashSet untakenAirChanges = new LongOpenHashSet();
     private int ticksSinceUpdate;
 
     public PollutedAtmosphere(@NotNull BaselineAtmosphere baseline, @NotNull PollutionData data) {
@@ -108,6 +111,11 @@ public class PollutedAtmosphere implements Atmosphere {
     }
 
     @Override
+    public @NotNull GasMixture getCleanAir(int chunkX, int sectionY, int chunkZ) {
+        return baseline.getAir(chunkX, sectionY, chunkZ);
+    }
+
+    @Override
     public void absorb(int chunkX, int sectionY, int chunkZ, @NotNull VolumeBorder border, int sign) {
         PollutionRegion region = data.getOrCreateRegion(getRegionKey(chunkX, chunkZ));
         long total = 0;
@@ -133,6 +141,36 @@ public class PollutedAtmosphere implements Atmosphere {
 
         subtractCleanAir(region, gas.getTotalAmount());
         markChanged(getRegionKey(chunkX, chunkZ));
+    }
+
+    @Override
+    public long getExcess(int chunkX, int chunkZ, @NotNull Gas gas) {
+        PollutionRegion region = getPollution(chunkX, chunkZ);
+
+        return region == null ? 0 : region.getExcess(gas);
+    }
+
+    @Override
+    public double getLayerMoles(int chunkX, int chunkZ) {
+        return layerMoles;
+    }
+
+    @Override
+    public long removeExcess(int chunkX, int chunkZ, @NotNull Gas gas, @Nonnegative long amount) {
+        long key = getRegionKey(chunkX, chunkZ);
+        PollutionRegion region = data.getRegion(key);
+
+        if (region == null) return 0;
+
+        long removed = Math.min(amount, Math.max(0, region.getExcess(gas)));
+
+        if (removed == 0) return 0;
+
+        region.add(gas, -removed);
+        subtractCleanAir(region, -removed);
+        markChanged(key);
+
+        return removed;
     }
 
     /// Decays and spreads pollution every [#UPDATE_INTERVAL] ticks, then refreshes the air of every region that changed.
@@ -242,12 +280,25 @@ public class PollutedAtmosphere implements Atmosphere {
         }
     }
 
+    @Override
+    public @Nullable ChunkFilter takeAirChanges() {
+        if (untakenAirChanges.isEmpty()) return null;
+
+        LongOpenHashSet taken = untakenAirChanges;
+
+        untakenAirChanges = new LongOpenHashSet();
+
+        return (chunkX, chunkZ) -> taken.contains(getRegionKey(chunkX, chunkZ));
+    }
+
     /// Updates the shared air of every region whose pollution changed, in place.
     private void refreshChangedAir() {
         for (long key : changedRegions) {
             Int2ObjectOpenHashMap<GasMixture> byHeight = airByRegion.get(key);
 
             if (byHeight == null) continue;
+
+            untakenAirChanges.add(key);
 
             for (Int2ObjectOpenHashMap.Entry<GasMixture> entry : byHeight.int2ObjectEntrySet()) {
                 GasMixture air = entry.getValue();

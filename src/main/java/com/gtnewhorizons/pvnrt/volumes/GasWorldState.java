@@ -63,6 +63,76 @@ public final class GasWorldState {
         }
     }
 
+    public long heat(@NotNull ChunkProviderServer provider, int x, int y, int z, long millijoules,
+        double minTemperature) {
+        return heat(blockTargets.inWorld(provider), x, y, z, millijoules, minTemperature);
+    }
+
+    long heat(@NotNull BlockTargets.GasAtBlock lookup, int x, int y, int z, long millijoules, double minTemperature) {
+        if (millijoules == 0) return 0;
+
+        Object2IntOpenHashMap<Object> targets = BlockTargets.find(lookup, x, y, z);
+        int total = 0;
+
+        for (int count : targets.values()) {
+            total += count;
+        }
+
+        long applied = 0;
+
+        for (Object2IntMap.Entry<Object> target : targets.object2IntEntrySet()) {
+            if (!(target.getKey() instanceof GasVolume volume)) continue;
+
+            long share = Math.round((double) millijoules * target.getIntValue() / total);
+
+            if (share < 0) {
+                share = Math.max(share, getEnergyAbove(volume.mixture, minTemperature));
+            }
+
+            if (share == 0) continue;
+
+            if (share > 0) {
+                GasLedger.recordCreated(share);
+            } else {
+                GasLedger.recordDiscarded(-share);
+            }
+
+            volume.mixture.addEnergy(share);
+            volume.recordEnergy(share);
+            volume.wake();
+            applied += share;
+        }
+
+        return applied;
+    }
+
+    /// Negative: the energy that cools `mixture` to `temperature`.
+    private static long getEnergyAbove(GasMixture mixture, double temperature) {
+        if (mixture.isEmpty() || mixture.getTemperature() <= temperature) return 0;
+
+        long floor = 0;
+
+        for (int i = 0; i < mixture.getSpeciesCount(); i++) {
+            floor += GasMixture.getIdealEnergy(mixture.getGas(i), mixture.getAmount(i), temperature);
+        }
+
+        return Math.min(0, floor - mixture.getEnergy());
+    }
+
+    public void wakeSkyWhereAirChanged() {
+        Atmosphere.ChunkFilter changed = atmosphere.takeAirChanges();
+
+        if (changed == null) return;
+
+        for (VolumeBorder border : network.getBorders()) {
+            if (border.getSecond() instanceof SkyVolume sky && sky.isIn(changed)) {
+                network.wake(border.getFirst());
+            } else if (border.getFirst() instanceof SkyVolume sky && sky.isIn(changed)) {
+                network.wake(border.getSecond());
+            }
+        }
+    }
+
     private void release(Object target, GasMixture share) {
         if (target instanceof SectionPos sky) {
             atmosphere.release(sky.chunkX(), sky.sectionY(), sky.chunkZ(), share);

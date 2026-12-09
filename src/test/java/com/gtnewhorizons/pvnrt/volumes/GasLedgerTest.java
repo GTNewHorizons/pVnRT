@@ -117,6 +117,37 @@ class GasLedgerTest {
         assertEquals(0, network.getLedger().check(network));
     }
 
+    @Test
+    void heatingSharesHeatSkipsSkyAndBalances() {
+        GasVolume room = worldVolume(1000, 40_000_000L, 300);
+
+        world.put("4,5,5", room);
+        world.put("6,5,5", room);
+        world.put("5,6,5", new SectionPos(0, 0, 0));
+
+        long applied = state.heat(lookup, 5, 5, 5, 3_000_000L, 20);
+
+        assertEquals(2_000_000L, applied, 1);
+        assertTrue(room.mixture.getTemperature() > 300);
+        assertEquals(0, network.getLedger().check(network));
+    }
+
+    @Test
+    void coolingStopsAtTheFloor() {
+        GasVolume room = worldVolume(1000, 40_000_000L, 300);
+
+        world.put("0,0,0", room);
+
+        state.heat(lookup, 0, 0, 0, -Long.MAX_VALUE / 4, 100);
+
+        assertEquals(100, room.mixture.getTemperature(), 2);
+
+        state.heat(lookup, 0, 0, 0, -1_000_000_000L, 100);
+
+        assertEquals(100, room.mixture.getTemperature(), 2);
+        assertEquals(0, network.getLedger().check(network));
+    }
+
     private GasVolume worldVolume(long litres, long nitrogen, double temperature) {
         GasVolume volume = new GasVolume();
 

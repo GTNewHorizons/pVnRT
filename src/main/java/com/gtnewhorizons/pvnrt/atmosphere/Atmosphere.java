@@ -1,7 +1,11 @@
 package com.gtnewhorizons.pvnrt.atmosphere;
 
-import org.jetbrains.annotations.NotNull;
+import javax.annotation.Nonnegative;
 
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import com.gtnewhorizons.pvnrt.Gas;
 import com.gtnewhorizons.pvnrt.thermo.GasMixture;
 import com.gtnewhorizons.pvnrt.volumes.VolumeBorder;
 
@@ -24,6 +28,10 @@ public interface Atmosphere {
     /// keep the mixture rather than copying it.
     @NotNull GasMixture getAir(int chunkX, int sectionY, int chunkZ);
 
+    default @NotNull GasMixture getCleanAir(int chunkX, int sectionY, int chunkZ) {
+        return getAir(chunkX, sectionY, chunkZ);
+    }
+
     /// Records what crossed a border between a volume and this section of sky this tick. `sign` is +1 if the border's
     /// positive flows go into the sky, -1 if they come out of it.
     void absorb(int chunkX, int sectionY, int chunkZ, @NotNull VolumeBorder border, int sign);
@@ -34,6 +42,28 @@ public interface Atmosphere {
 
     /// Called once per tick on the server thread after the world's gas tick, for atmospheres that change over time.
     default void tick(@NotNull RegionWeather weather) {}
+
+    default long getExcess(int chunkX, int chunkZ, @NotNull Gas gas) {
+        return 0;
+    }
+
+    default double getLayerMoles(int chunkX, int chunkZ) {
+        return 0;
+    }
+
+    default long removeExcess(int chunkX, int chunkZ, @NotNull Gas gas, @Nonnegative long amount) {
+        return 0;
+    }
+
+    default @Nullable ChunkFilter takeAirChanges() {
+        return null;
+    }
+
+    @FunctionalInterface
+    interface ChunkFilter {
+
+        boolean contains(int chunkX, int chunkZ);
+    }
 
     /// Adds this section's air to `target`, scaled to `target`'s volume.
     default void fill(@NotNull GasMixture target, int chunkX, int sectionY, int chunkZ) {

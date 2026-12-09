@@ -7,6 +7,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import com.gtnewhorizons.pvnrt.Gas;
 import com.gtnewhorizons.pvnrt.api.GasStash;
 import com.gtnewhorizons.pvnrt.api.GasState;
 import com.gtnewhorizons.pvnrt.api.GasWorld;
@@ -82,5 +83,30 @@ public final class ApiGasWorld implements GasWorld {
         if (target instanceof SectionPos sky) return state.atmosphere.getAir(sky.chunkX(), sky.sectionY(), sky.chunkZ());
 
         return target == null ? null : ((GasVolume) target).mixture;
+    }
+
+    @Override
+    public @NotNull GasState getAir(int x, int y, int z) {
+        return state.atmosphere.getAir(x >> 4, y >> 4, z >> 4);
+    }
+
+    @Override
+    public long getPollution(int x, int z, @NotNull Gas gas) {
+        return state.atmosphere.getExcess(x >> 4, z >> 4, gas);
+    }
+
+    @Override
+    public double getPollutionLayerMoles(int x, int z) {
+        return state.atmosphere.getLayerMoles(x >> 4, z >> 4);
+    }
+
+    @Override
+    public long removePollution(int x, int z, @NotNull Gas gas, long amount) {
+        return state.atmosphere.removeExcess(x >> 4, z >> 4, gas, amount);
+    }
+
+    @Override
+    public long heat(int x, int y, int z, long millijoules) {
+        return state.heat(provider, x, y, z, millijoules, MIN_COOLED_KELVIN);
     }
 }

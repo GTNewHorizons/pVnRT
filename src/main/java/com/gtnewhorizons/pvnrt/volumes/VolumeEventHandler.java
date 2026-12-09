@@ -63,6 +63,8 @@ public class VolumeEventHandler {
         VolumeTicker.get(event.world).link(provider, chunk);
     }
 
+    private static final int SKY_WAKE_INTERVAL = 20;
+
     private static final ReferenceOpenHashSet<World> tickingWorlds = new ReferenceOpenHashSet<>();
 
     @SubscribeEvent
@@ -101,7 +103,14 @@ public class VolumeEventHandler {
 
             for (var world : worlds) {
                 if (world instanceof WorldServer server) {
-                    VolumeTicker.get(server).getState().atmosphere.tick(RegionWeather.of(server));
+                    GasWorldState state = VolumeTicker.get(server).getState();
+
+                    state.atmosphere.tick(RegionWeather.of(server));
+
+                    if (tickCounter % SKY_WAKE_INTERVAL == 0) {
+                        state.wakeSkyWhereAirChanged();
+                    }
+
                     FlowSync.onServerTick(server, tickCounter);
                     PollutionSync.onServerTick(server, tickCounter);
                 }

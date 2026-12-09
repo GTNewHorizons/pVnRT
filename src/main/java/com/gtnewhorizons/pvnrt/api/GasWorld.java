@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import com.gtnewhorizons.pvnrt.Gas;
 import com.gtnewhorizons.pvnrt.volumes.ApiGasWorld;
 import com.gtnewhorizons.pvnrt.volumes.LinkSpec;
 
@@ -49,4 +50,20 @@ public interface GasWorld {
     /// section. Open sky reports the atmosphere's air. Read-only.
     @Nullable
     GasState getGasAt(int x, int y, int z);
+
+    /// The sky's air at a block's height, pollution included. Read-only.
+    @NotNull
+    GasState getAir(int x, int y, int z);
+
+    /// Micromoles of `gas` above clean air in a block's region, negative when used up.
+    long getPollution(int x, int z, @NotNull Gas gas);
+
+    double getPollutionLayerMoles(int x, int z);
+
+    long removePollution(int x, int z, @NotNull Gas gas, @Nonnegative long amount);
+
+    /// Heats the gas at or beside a block, cooling no lower than `MIN_COOLED_KELVIN`. Returns what was applied.
+    long heat(int x, int y, int z, long millijoules);
+
+    double MIN_COOLED_KELVIN = 20;
 }

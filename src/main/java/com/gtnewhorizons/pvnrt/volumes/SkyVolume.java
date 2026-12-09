@@ -43,6 +43,10 @@ public class SkyVolume extends GasVolume {
         throw new UnsupportedOperationException("Sky volumes report their flows instead of applying them");
     }
 
+    public boolean isIn(@NotNull Atmosphere.ChunkFilter chunks) {
+        return chunks.contains(chunkX, chunkZ);
+    }
+
     /// Whether this piece of sky is in the given chunk column.
     public boolean isInChunk(int chunkX, int chunkZ) {
         return this.chunkX == chunkX && this.chunkZ == chunkZ;

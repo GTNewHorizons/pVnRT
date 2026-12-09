@@ -35,6 +35,8 @@ import com.gtnewhorizons.pvnrt.volumes.VolumeTicker;
 ///
 /// - `/gas inject <gas> <moles> [temperature] [x y z]` adds gas to the volume at a position, as an ideal gas at the
 ///   given temperature (20 °C by default).
+/// - `/gas reset [x y z]` replaces the gas in the volume at a position with clean air.
+/// - `/gas set <gas> <moles> [temperature] [x y z]` resets the volume, then injects.
 /// - `/gas info [x y z]` shows the size, pressure, temperature and composition of the volume at a position.
 /// - `/gas ledger` shows the sender's world's energy ledger, in development environments.
 /// - `/gas pollution` shows how far the air of the sender's region has drifted from clean air, in parts per million.
@@ -49,7 +51,8 @@ public class GasCommand extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/gas inject <gas> <moles> [temperature] [x y z] | /gas info [x y z] | /gas ledger | /gas pollution";
+        return "/gas inject|set <gas> <moles> [temperature] [x y z] | /gas reset [x y z] | /gas info [x y z]"
+            + " | /gas ledger | /gas pollution";
     }
 
     @Override
@@ -62,7 +65,9 @@ public class GasCommand extends CommandBase {
         if (args.length == 0) throw new WrongUsageException(getCommandUsage(sender));
 
         switch (args[0]) {
-            case "inject" -> inject(sender, args);
+            case "inject" -> inject(sender, args, false);
+            case "set" -> inject(sender, args, true);
+            case "reset" -> reset(sender, args);
             case "info" -> info(sender, args);
             case "ledger" -> ledger(sender);
             case "pollution" -> pollution(sender);
@@ -72,9 +77,11 @@ public class GasCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        if (args.length == 1) return getListOfStringsMatchingLastWord(args, "inject", "info", "ledger", "pollution");
+        if (args.length == 1) {
+            return getListOfStringsMatchingLastWord(args, "inject", "set", "reset", "info", "ledger", "pollution");
+        }
 
-        if (args.length == 2 && args[0].equals("inject")) {
+        if (args.length == 2 && (args[0].equals("inject") || args[0].equals("set"))) {
             String[] names = GasRegistry.INSTANCE.getIds().stream()
                 .map(id -> id.left().toString())
                 .toArray(String[]::new);
@@ -85,7 +92,7 @@ public class GasCommand extends CommandBase {
         return null;
     }
 
-    private void inject(ICommandSender sender, String[] args) {
+    private void inject(ICommandSender sender, String[] args, boolean reset) {
         if (args.length != 3 && args.length != 4 && args.length != 6 && args.length != 7) {
             throw new WrongUsageException(getCommandUsage(sender));
         }
@@ -96,7 +103,11 @@ public class GasCommand extends CommandBase {
             ? parseDoubleWithMin(sender, args[3], GasMixture.MIN_TEMPERATURE)
             : DEFAULT_TEMPERATURE;
 
-        GasVolume volume = findVolume(sender, args, args.length == 6 ? 3 : 4);
+        int coordinateIndex = args.length == 6 ? 3 : 4;
+        ChunkCoordinates position = findPosition(sender, args, coordinateIndex);
+        GasVolume volume = findVolume(sender.getEntityWorld(), position.posX, position.posY, position.posZ);
+
+        if (reset) resetToCleanAir(sender.getEntityWorld(), position, volume);
 
         volume.absorb(GasStash.create(gas, amount, temperature).getMixture());
 
@@ -104,6 +115,35 @@ public class GasCommand extends CommandBase {
             args[2], gas.getId(), temperature)));
 
         describe(sender, volume);
+    }
+
+    private void reset(ICommandSender sender, String[] args) {
+        if (args.length != 1 && args.length != 4) throw new WrongUsageException(getCommandUsage(sender));
+
+        World world = sender.getEntityWorld();
+        ChunkCoordinates position = findPosition(sender, args, 1);
+        GasVolume volume = findVolume(world, position.posX, position.posY, position.posZ);
+
+        resetToCleanAir(world, position, volume);
+
+        sender.addChatMessage(new ChatComponentText("Reset to clean air"));
+
+        describe(sender, volume);
+    }
+
+    private static void resetToCleanAir(World world, ChunkCoordinates position, GasVolume volume) {
+        long litres = volume.mixture.getVolume();
+
+        new GasStash(volume.extractFraction(1, litres)).discard();
+
+        GasMixture air = VolumeTicker.get(world)
+            .getState().atmosphere.getCleanAir(position.posX >> 4, position.posY >> 4, position.posZ >> 4);
+        double scale = (double) litres / air.getVolume();
+
+        for (int i = 0; i < air.getSpeciesCount(); i++) {
+            long amount = Math.round(air.getAmount(i) * scale);
+            volume.absorb(GasStash.create(air.getGas(i), amount, air.getTemperature()).getMixture());
+        }
     }
 
     private static void ledger(ICommandSender sender) {
@@ -183,6 +223,13 @@ public class GasCommand extends CommandBase {
 
     /// The volume at the coordinates starting at `args[coordinateIndex]`, or at the sender if there aren't any.
     private static @NotNull GasVolume findVolume(ICommandSender sender, String[] args, int coordinateIndex) {
+        ChunkCoordinates position = findPosition(sender, args, coordinateIndex);
+
+        return findVolume(sender.getEntityWorld(), position.posX, position.posY, position.posZ);
+    }
+
+    /// The coordinates starting at `args[coordinateIndex]`, or the sender's if there aren't any.
+    private static @NotNull ChunkCoordinates findPosition(ICommandSender sender, String[] args, int coordinateIndex) {
         ChunkCoordinates position = sender.getPlayerCoordinates();
         int x = position.posX;
         int y = position.posY;
@@ -194,7 +241,7 @@ public class GasCommand extends CommandBase {
             z = MathHelper.floor_double(func_110666_a(sender, z, args[coordinateIndex + 2]));
         }
 
-        return findVolume(sender.getEntityWorld(), x, y, z);
+        return new ChunkCoordinates(x, y, z);
     }
 
     private static @NotNull GasVolume findVolume(World world, int x, int y, int z) {

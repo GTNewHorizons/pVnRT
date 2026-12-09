@@ -1,7 +1,9 @@
 package com.gtnewhorizons.pvnrt.atmosphere;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -74,6 +76,40 @@ class PollutedAtmosphereTest {
 
         assertEquals(1_000 / atmosphere.getLayerMoles(), fraction, 1e-9);
         assertEquals(pressure, air.getPressure(), pressure * 1e-6, "pollution changes the air, not how much there is");
+    }
+
+    @Test
+    void removingExcessTakesOnlyWhatIsAboveCleanAir() {
+        atmosphere.release(0, 4, 0, GasStash.create(Gases.SULFUR_DIOXIDE, 1_000 * MOLE, 300).getMixture());
+
+        assertEquals(400 * MOLE, atmosphere.removeExcess(0, 0, Gases.SULFUR_DIOXIDE, 400 * MOLE));
+        assertEquals(600 * MOLE, atmosphere.getPollution(0, 0).getExcess(Gases.SULFUR_DIOXIDE));
+
+        assertEquals(600 * MOLE, atmosphere.removeExcess(0, 0, Gases.SULFUR_DIOXIDE, 5_000 * MOLE));
+        assertEquals(0, atmosphere.getPollution(0, 0).getExcess(Gases.SULFUR_DIOXIDE));
+
+        for (long excess : atmosphere.getPollution(0, 0).getExcesses().values()) {
+            assertTrue(Math.abs(excess) < 10, "clean air took the removed gas's place: " + excess);
+        }
+    }
+
+    @Test
+    void airChangesAreTakenOnceForTheWholeRegion() {
+        atmosphere.getAir(0, 4, 0);
+        atmosphere.release(0, 4, 0, GasStash.create(Gases.SULFUR_DIOXIDE, 1_000 * MOLE, 300).getMixture());
+        atmosphere.tick(RegionWeather.DRY);
+
+        Atmosphere.ChunkFilter changed = atmosphere.takeAirChanges();
+
+        assertNotNull(changed);
+        assertTrue(changed.contains(PollutedAtmosphere.REGION_CHUNKS - 1, 3));
+        assertFalse(changed.contains(PollutedAtmosphere.REGION_CHUNKS, 0));
+        assertNull(atmosphere.takeAirChanges());
+    }
+
+    @Test
+    void removingFromACleanRegionTakesNothing() {
+        assertEquals(0, atmosphere.removeExcess(0, 0, Gases.SULFUR_DIOXIDE, MOLE));
     }
 
     @Test
