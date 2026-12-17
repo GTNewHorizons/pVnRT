@@ -36,7 +36,7 @@ class ExposureTest {
         GasMixture room = new GasMixture(1000);
         long oxygen = 2_000_000L;
         long carbonDioxide = 30_000_000L;
-        long carbonMonoxide = 50_000L;
+        long carbonMonoxide = 100_000L;
 
         room.add(Gases.OXYGEN, oxygen, GasMixture.getIdealEnergy(Gases.OXYGEN, oxygen, 400));
         room.add(Gases.CARBON_DIOXIDE, carbonDioxide,
@@ -44,10 +44,10 @@ class ExposureTest {
         room.add(Gases.CARBON_MONOXIDE, carbonMonoxide,
             GasMixture.getIdealEnergy(Gases.CARBON_MONOXIDE, carbonMonoxide, 400));
 
-        Exposure exposure = Exposure.of(room, clean, 5, true);
+        Exposure exposure = Exposure.of(room, clean, 25, true);
 
         assertTrue(exposure.oxygenRatio() < ExposureLimits.SUFFOCATION_OXYGEN, "mostly CO2: " + exposure.oxygenRatio());
-        assertTrue(exposure.carbonDioxidePpm() > ExposureLimits.FAST_SUFFOCATING_CARBON_DIOXIDE_PPM);
+        assertTrue(exposure.carbonDioxidePpm() > ExposureLimits.FULL_SUFFOCATING_CARBON_DIOXIDE_PPM);
         assertTrue(exposure.temperatureDifference() > ExposureLimits.BURNING_HEAT);
         assertTrue(exposure.carbonMonoxidePpm() > ExposureLimits.HARMFUL_CARBON_MONOXIDE_PPM);
         assertTrue(exposure.acidRain());

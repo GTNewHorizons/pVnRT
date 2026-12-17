@@ -17,4 +17,5 @@ death.attack.pvnrt.suffocation=%1$s ran out of air
 death.attack.pvnrt.pressure=%1$s was crushed by the air
 death.attack.pvnrt.hot_air=%1$s was cooked by hot air
 death.attack.pvnrt.frostbite=%1$s froze in the cold air
+death.attack.pvnrt.sulfur_dioxide=%1$s choked on sulfur dioxide
 death.attack.pvnrt.carbon_monoxide=%1$s breathed too much carbon monoxide

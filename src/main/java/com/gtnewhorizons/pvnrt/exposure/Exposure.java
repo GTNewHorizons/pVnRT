@@ -25,7 +25,7 @@ public record Exposure(double oxygenRatio, double pressureRatio, double temperat
             ppm(air, Gases.CARBON_DIOXIDE) - ppm(clean, Gases.CARBON_DIOXIDE),
             ppm(air, Gases.SULFUR_DIOXIDE) - ppm(clean, Gases.SULFUR_DIOXIDE),
             ppm(air, Gases.CARBON_MONOXIDE) - ppm(clean, Gases.CARBON_MONOXIDE),
-            inRain && skySulfurDioxidePpm >= ExposureLimits.ACID_RAIN_PPM);
+            inRain && skySulfurDioxidePpm >= ExposureLimits.CAUSTIC_RAIN_PPM);
     }
 
     public static double ppm(@NotNull GasState air, @NotNull Gas gas) {

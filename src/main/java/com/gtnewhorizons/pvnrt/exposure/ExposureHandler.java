@@ -43,6 +43,7 @@ public final class ExposureHandler {
     public static final DamageSource PRESSURE = new GasDamage("pvnrt.pressure", false);
     public static final DamageSource HOT_AIR = new GasDamage("pvnrt.hot_air", true);
     public static final DamageSource FROSTBITE = new GasDamage("pvnrt.frostbite", false);
+    public static final DamageSource SULFUR_DIOXIDE = new GasDamage("pvnrt.sulfur_dioxide", false);
     public static final DamageSource CARBON_MONOXIDE = new GasDamage("pvnrt.carbon_monoxide", false);
 
     private ExposureHandler() {}
@@ -125,31 +126,33 @@ public final class ExposureHandler {
             effect(entity, Hazard.SUFFOCATION, Potion.moveSlowdown, 0, EFFECT_TICKS);
         }
 
-        if (oxygen < SUFFOCATION_OXYGEN) {
+        if (oxygen < SUFFOCATION_OXYGEN || carbonDioxide >= SUFFOCATING_CARBON_DIOXIDE_PPM) {
             effect(entity, Hazard.SUFFOCATION, Potion.digSlowdown, 1, EFFECT_TICKS);
-            damage(entity, Hazard.SUFFOCATION, SUFFOCATION, oxygen < FAST_SUFFOCATION_OXYGEN ? 4 : 1);
         }
 
-        if (carbonDioxide >= SUFFOCATING_CARBON_DIOXIDE_PPM) {
-            damage(entity, Hazard.SUFFOCATION, SUFFOCATION,
-                carbonDioxide >= FAST_SUFFOCATING_CARBON_DIOXIDE_PPM ? 4 : 1);
-        }
+        double severity = Math.max(
+            ramp(oxygen, SUFFOCATION_OXYGEN, FULL_SUFFOCATION_OXYGEN),
+            ramp(carbonDioxide, SUFFOCATING_CARBON_DIOXIDE_PPM, FULL_SUFFOCATING_CARBON_DIOXIDE_PPM));
+        damage(entity, Hazard.SUFFOCATION, SUFFOCATION, severity);
     }
 
     private static void pressure(EntityLivingBase entity, double ratio) {
-        if (ratio > HARMFUL_PRESSURE) {
-            damage(entity, Hazard.PRESSURE, PRESSURE, ratio > CRUSHING_PRESSURE ? 4 : 1);
+        if (ratio > UNCOMFORTABLE_PRESSURE) {
+            effect(entity, Hazard.PRESSURE, Potion.moveSlowdown, 0, EFFECT_TICKS);
         }
+
+        damage(entity, Hazard.PRESSURE, PRESSURE, ramp(ratio, HARMFUL_PRESSURE, CRUSHING_PRESSURE));
     }
 
     private static void temperature(EntityLivingBase entity, double difference) {
-        if (difference > BURNING_HEAT) {
-            damage(entity, Hazard.HEAT, HOT_AIR,
-                (float) Math.ceil((difference - BURNING_HEAT) / KELVIN_PER_BURN_DAMAGE));
+        if (difference > UNCOMFORTABLE_HEAT) {
+            effect(entity, Hazard.HEAT, Potion.weakness, 0, EFFECT_TICKS);
+        }
 
-            if (difference > IGNITING_HEAT && !rollProtection(entity, Hazard.HEAT)) {
-                entity.setFire(IGNITION_SECONDS);
-            }
+        damage(entity, Hazard.HEAT, HOT_AIR, ramp(difference, BURNING_HEAT, FULL_BURNING_HEAT));
+
+        if (difference > IGNITING_HEAT && !rollProtection(entity, Hazard.HEAT)) {
+            entity.setFire(IGNITION_SECONDS);
         }
 
         double cold = -difference;
@@ -159,16 +162,23 @@ public final class ExposureHandler {
             effect(entity, Hazard.COLD, Potion.moveSlowdown, cold > FREEZING_COLD ? 1 : 0, EFFECT_TICKS);
         }
 
-        if (cold > FREEZING_COLD) {
-            damage(entity, Hazard.COLD, FROSTBITE,
-                (float) Math.ceil((cold - FREEZING_COLD) / KELVIN_PER_FROSTBITE_DAMAGE));
-        }
+        damage(entity, Hazard.COLD, FROSTBITE, ramp(cold, FREEZING_COLD, FULL_FREEZING_COLD));
     }
 
     private static void sulfurDioxide(EntityLivingBase entity, double ppm) {
-        if (ppm >= POISONING_SULFUR_DIOXIDE_PPM) {
-            effect(entity, Hazard.TOXIC_GAS, Potion.poison, ppm >= SEVERE_SULFUR_DIOXIDE_PPM ? 1 : 0, EFFECT_TICKS);
+        if (ppm >= IRRITATING_SULFUR_DIOXIDE_PPM) {
+            effect(entity, Hazard.TOXIC_GAS, Potion.moveSlowdown, 0, EFFECT_TICKS);
         }
+
+        if (ppm >= HARMFUL_SULFUR_DIOXIDE_PPM) {
+            effect(entity, Hazard.TOXIC_GAS, Potion.confusion, 0, NAUSEA_TICKS);
+        }
+
+        damage(
+            entity,
+            Hazard.TOXIC_GAS,
+            SULFUR_DIOXIDE,
+            ramp(ppm, HARMFUL_SULFUR_DIOXIDE_PPM, LETHAL_SULFUR_DIOXIDE_PPM));
     }
 
     private static void carbonMonoxide(EntityLivingBase entity, double ppm) {
@@ -178,12 +188,19 @@ public final class ExposureHandler {
 
         if (ppm >= HARMFUL_CARBON_MONOXIDE_PPM) {
             effect(entity, Hazard.TOXIC_GAS, Potion.weakness, 0, EFFECT_TICKS);
-            damage(entity, Hazard.TOXIC_GAS, CARBON_MONOXIDE, ppm >= LETHAL_CARBON_MONOXIDE_PPM ? 4 : 1);
         }
+
+        damage(
+            entity,
+            Hazard.TOXIC_GAS,
+            CARBON_MONOXIDE,
+            ramp(ppm, HARMFUL_CARBON_MONOXIDE_PPM, LETHAL_CARBON_MONOXIDE_PPM));
     }
 
-    private static void damage(EntityLivingBase entity, Hazard hazard, DamageSource source, float amount) {
-        float scaled = (float) (Math.min(amount, MAX_DAMAGE) * (1 - GasProtections.get(entity, hazard)));
+    private static void damage(EntityLivingBase entity, Hazard hazard, DamageSource source, double severity) {
+        if (severity <= 0) return;
+
+        float scaled = (float) (FULL_DAMAGE * severity * (1 - GasProtections.get(entity, hazard)));
 
         if (scaled > 0) {
             entity.attackEntityFrom(source, scaled);
